@@ -58,10 +58,94 @@ def create_tray(events, icon_path):
     icon = pystray.Icon('ZaloRec', Image.open(icon_path), 'ZaloRec',
         pystray.Menu(
             pystray.MenuItem('Mở ứng dụng', lambda *_: events.put(('show', '')), default=True),
-            pystray.MenuItem('Dừng & lưu', lambda *_: events.put(('stop', ''))),
+            pystray.MenuItem('Mở Thư viện bản ghi', lambda *_: events.put(('library', ''))),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem('● Ghi thủ công ngay', lambda *_: events.put(('start_manual', ''))),
+            pystray.MenuItem('🚩 Đánh dấu mốc (khi đang ghi)', lambda *_: events.put(('bookmark', ''))),
+            pystray.MenuItem('■ Dừng & lưu', lambda *_: events.put(('stop', ''))),
+            pystray.Menu.SEPARATOR,
             pystray.MenuItem('Thoát ứng dụng', lambda *_: events.put(('quit', '')))))
     icon.run_detached()
     return icon
+
+
+class _DATA_BLOB(ctypes.Structure):
+    _fields_ = [
+        ('cbData', wintypes.DWORD),
+        ('pbData', ctypes.POINTER(ctypes.c_char)),
+    ]
+
+
+def protect_secret(plaintext: str) -> str:
+    """Encrypt a local secret (such as an API key) using Windows user-scoped DPAPI."""
+    text = (plaintext or '').strip()
+    if not text:
+        return ''
+    if sys.platform != 'win32':
+        return text
+    import base64
+    raw = text.encode('utf-8')
+    buf = ctypes.create_string_buffer(raw, len(raw))
+    in_blob = _DATA_BLOB(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    out_blob = _DATA_BLOB()
+    crypt32 = ctypes.WinDLL('crypt32', use_last_error=True)
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    crypt32.CryptProtectData.argtypes = [
+        ctypes.POINTER(_DATA_BLOB), wintypes.LPCWSTR, ctypes.POINTER(_DATA_BLOB),
+        ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(_DATA_BLOB),
+    ]
+    crypt32.CryptProtectData.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    CRYPTPROTECT_UI_FORBIDDEN = 0x01
+    if not crypt32.CryptProtectData(ctypes.byref(in_blob), 'ZaloRec', None, None, None,
+                                    CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(out_blob)):
+        return text
+    try:
+        encrypted = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+        return 'dpapi:' + base64.b64encode(encrypted).decode('ascii')
+    finally:
+        if out_blob.pbData:
+            kernel32.LocalFree(ctypes.cast(out_blob.pbData, ctypes.c_void_p))
+
+
+def unprotect_secret(stored: str) -> str:
+    """Decrypt a DPAPI-protected secret, or transparently return legacy plaintext."""
+    value = (stored or '').strip()
+    if not value:
+        return ''
+    if not value.startswith('dpapi:'):
+        return value
+    if sys.platform != 'win32':
+        return ''
+    import base64
+    try:
+        raw = base64.b64decode(value[6:].encode('ascii'))
+    except Exception:
+        return ''
+    if not raw:
+        return ''
+    buf = ctypes.create_string_buffer(raw, len(raw))
+    in_blob = _DATA_BLOB(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    out_blob = _DATA_BLOB()
+    crypt32 = ctypes.WinDLL('crypt32', use_last_error=True)
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    crypt32.CryptUnprotectData.argtypes = [
+        ctypes.POINTER(_DATA_BLOB), ctypes.c_void_p, ctypes.POINTER(_DATA_BLOB),
+        ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(_DATA_BLOB),
+    ]
+    crypt32.CryptUnprotectData.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    CRYPTPROTECT_UI_FORBIDDEN = 0x01
+    if not crypt32.CryptUnprotectData(ctypes.byref(in_blob), None, None, None, None,
+                                      CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(out_blob)):
+        return ''
+    try:
+        return ctypes.string_at(out_blob.pbData, out_blob.cbData).decode('utf-8', errors='replace')
+    finally:
+        if out_blob.pbData:
+            kernel32.LocalFree(ctypes.cast(out_blob.pbData, ctypes.c_void_p))
 
 
 def set_autostart(enabled):

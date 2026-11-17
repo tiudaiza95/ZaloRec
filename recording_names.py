@@ -4,29 +4,66 @@ import unicodedata
 from datetime import datetime
 
 
-CALL_LABEL = r'(?:cuộc gọi(?: đến| đi| video| thoại)?|đang gọi(?: video| thoại)?|gọi video|gọi thoại|incoming call|outgoing call|video call|voice call|calling|zalo call)'
+CALL_LABEL = (
+    r'(?:cuộc gọi(?: đến| đi| video| thoại| nhóm)?'
+    r'|đang gọi(?: video| thoại)?|gọi video|gọi thoại'
+    r'|incoming call|outgoing call|video call|voice call|group call|calling|zalo call)'
+)
+
+TRANSIENT_TITLES = (
+    r'(?:zalo|' + CALL_LABEL
+    + r'|đang kết nối|đang đổ chuông|đang gọi|chờ phản hồi|đang chờ'
+    + r'|cuộc gọi kết thúc|đã kết thúc|không trả lời|không bắt máy'
+    + r'|ringing|connecting|calling|reconnecting|call ended|missed call)'
+)
+
+NON_CALL_UI_PLAIN = (
+    r'(?<!\w)(?:tin nhan|cai dat|settings|photo viewer|image viewer|file picker'
+    r'|danh ba|lich su|chia se|trang ca nhan|thong tin|dang nhap|login)(?!\w)'
+)
+
+
+def _plain(text: str) -> str:
+    norm = unicodedata.normalize('NFD', text.lower()).replace('đ', 'd')
+    return ''.join(c for c in norm if unicodedata.category(c) != 'Mn')
 
 
 def caller_from_title(title: str, is_call_window: bool = False) -> str:
-    title = unicodedata.normalize('NFC', title).strip()
+    title = unicodedata.normalize('NFC', title or '').strip()
+    if not title:
+        return ''
     clean = re.sub(r'\s*[-–—|]\s*Zalo\s*$', '', title, flags=re.I)
     clean = re.sub(r'^Zalo\s*[-–—|]\s*', '', clean, flags=re.I)
-    match = re.match(rf'^{CALL_LABEL}\s*(?:[-–—|:]\s*|(?:với|từ|with|from|to)\s+)(.+)$', clean, re.I)
+    # Strip trailing call timer like "Nguyen Van A - 01:23" or "(00:45)"
+    clean = re.sub(r'\s*(?:[-–—|]\s*)?\(?\d{1,2}:\d{2}(?::\d{2})?\)?\s*$', '', clean).strip()
+    # Strip trailing ellipsis so transient states like "Đang kết nối..." are recognized
+    clean_no_dots = clean.rstrip('.… ').strip()
+
+    match = re.match(rf'^{CALL_LABEL}\s*(?:[-–—|:]\s*|(?:với|từ|with|from|to)\s+)(.+)$', clean_no_dots, re.I)
     if match:
-        candidate = match.group(1).strip()
+        candidate = match.group(1).strip(' .…')
     else:
-        match = re.match(rf'^(.+?)\s*[-–—|]\s*{CALL_LABEL}$', clean, re.I)
-        candidate = match.group(1).strip() if match else ''
+        match = re.match(rf'^(.+?)\s*[-–—|]\s*{CALL_LABEL}$', clean_no_dots, re.I)
+        candidate = match.group(1).strip(' .…') if match else ''
+
     if not candidate and is_call_window:
-        if not re.search(r'(?<!\w)(?:tin nhan|cai dat|settings|photo viewer|image viewer|file picker)(?!\w)', clean, re.I):
-            candidate = clean
-    if not candidate or re.fullmatch(rf'(?:Zalo|{CALL_LABEL}|đang kết nối|ringing|connecting)', candidate, re.I):
+        if not re.search(NON_CALL_UI_PLAIN, _plain(clean_no_dots), re.I):
+            candidate = clean_no_dots
+
+    if not candidate:
+        return ''
+    # Reject pure timers (e.g. "00:15", "01:02:03") or transient status labels
+    if re.fullmatch(r'\d{1,2}:\d{2}(?::\d{2})?', candidate):
+        return ''
+    if re.fullmatch(TRANSIENT_TITLES, candidate, re.I):
+        return ''
+    if re.search(NON_CALL_UI_PLAIN, _plain(candidate), re.I):
         return ''
     return candidate
 
 
 def recording_stem(caller: str, when: datetime) -> str:
-    name = unicodedata.normalize('NFC', caller)
+    name = unicodedata.normalize('NFC', caller or '')
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]', ' ', name)
     name = ''.join(c for c in name if unicodedata.category(c) != 'Cf')
     name = ' '.join(name.split()).strip(' .')[:80].rstrip(' .') or 'Zalo'

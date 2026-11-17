@@ -14,7 +14,7 @@ from recording_library import (
     atomic_json, read_json, cleanup_old_recordings,
     add_timestamp_mark, remove_timestamp_mark
 )
-from ui_effects import MiniOverlay
+from ui_effects import MiniOverlay, cancel_root_callbacks
 import customtkinter as ctk
 
 
@@ -139,6 +139,7 @@ class Release28Tests(unittest.TestCase):
             self.assertEqual(overlay.timer.cget('text'), '00:05:21')
             overlay.destroy()
         finally:
+            cancel_root_callbacks(root)
             root.destroy()
 
 

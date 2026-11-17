@@ -255,9 +255,12 @@ class ZaloCallDetector:
 
 
 def find_zalo_launcher(running_processes: dict[int, str]) -> Path | None:
-    for exe in running_processes.values():
-        if exe and Path(exe).is_file():
-            return Path(exe)
+    valid_exes = [Path(exe) for exe in running_processes.values() if exe and Path(exe).is_file()]
+    for p in valid_exes:
+        if p.name.lower() == 'zalo.exe':
+            return p
+    if valid_exes:
+        return valid_exes[0]
     base = Path.home()
     env = os.environ
     roots = [
@@ -272,7 +275,7 @@ def find_zalo_launcher(running_processes: dict[int, str]) -> Path | None:
         if not root.exists():
             continue
         for pattern in ('Zalo.lnk', 'Zalo.exe', 'Zalo*/Zalo.lnk', 'Zalo*/Zalo.exe'):
-            matches = list(root.glob(pattern))
+            matches = sorted(root.glob(pattern), reverse=True)
             if matches:
                 return matches[0]
     return None

@@ -21,12 +21,13 @@
 
 ## 🇻🇳 Giới thiệu tiếng Việt
 
-**ZaloRec** (trước đây là Ghi Âm Zalo PC) là giải pháp ghi âm cuộc gọi và trợ lý ghi nhớ thông minh hàng đầu dành cho người dùng **Zalo PC trên Windows 10/11**:
-- 🎧 **Thu âm 2 kênh riêng biệt:** Giọng của bạn (Microphone) và giọng đối phương (Loa/Tai nghe) được ghi độc lập, lọc ồn và cân bằng âm lượng tự động.
-- 🤖 **Bóc băng & Tóm tắt AI (Gemini 3.1 Flash-Lite):** Chuyển đổi toàn bộ cuộc gọi thành văn bản tiếng Việt cực chuẩn, tự động trích xuất việc cần làm (Action Items) và biên bản cuộc họp.
-- ⚡ **Tự động nhận diện cuộc gọi:** Tự động phát hiện khi có cuộc gọi đến/đi từ Zalo PC mà không can thiệp vào mạng hay dữ liệu cá nhân.
-- 🗂️ **Xuất biên bản 1-click:** Xuất file `.doc` / `.txt` gửi khách hàng hoặc lưu trữ nội bộ chỉ với 1 click.
-- 🪄 **Widget nổi & Phím tắt:** Widget thu nhỏ đính kèm màn hình và phím tắt toàn cầu `Ctrl+Shift+R`.
+**ZaloRec** (trước đây là Ghi Âm Zalo PC) là giải pháp ghi âm cuộc gọi và trợ lý ghi nhớ thông minh dành cho người dùng **Zalo PC trên Windows 10/11**:
+- 🎧 **Thu âm 2 kênh độc lập & Tự theo dõi tai nghe:** Giọng của bạn (Mic) và đối phương (Loa/Tai nghe Bluetooth/USB) được thu riêng biệt qua WASAPI, tự động chuyển theo thiết bị âm thanh mặc định của Windows, lọc tạp âm và cân bằng âm lượng độc lập từng kênh.
+- ✨ **AI Toàn diện 1-Click (Google Gemini):** Bóc băng toàn văn kèm vai người nói **và** tóm tắt biên bản + việc cần làm (Action Items) chỉ trong 1 lần gửi duy nhất (tiết kiệm 50% thời gian & hạn mức API), tự động chia đoạn cho cuộc họp kéo dài nhiều giờ.
+- ⚡ **Tự động nhận diện cuộc gọi thông minh:** Phát hiện chính xác cuộc gọi đến/đi Zalo PC, tự cập nhật tên người liên hệ, tự bỏ qua cuộc gọi nhỡ (< 5 giây) mà không can thiệp vào mạng hay tin nhắn cá nhân.
+- 🗂️ **Xuất biên bản chuẩn văn phòng:** Xuất file Microsoft Word (`.doc` định dạng bảng biểu chuyên nghiệp), Markdown (`.md`), hoặc `.txt` chỉ với 1 click.
+- 🔐 **Bảo mật tuyệt đối trên máy (DPAPI):** Toàn bộ bản ghi lưu cục bộ 100%, Gemini API Key được mã hóa bằng **Windows DPAPI** gắn với tài khoản Windows của bạn.
+- 🪄 **Sóng âm thực tế, Widget nổi & Phím tắt:** Hiển thị biên độ giọng nói thực tế có xem trước mốc thời gian khi rê chuột, đánh dấu mốc trực tiếp lúc đang gọi (`Ctrl+B`), menu chuột phải tiện lợi và phím tắt toàn cầu `Ctrl+Shift+R`.
 
 ---
 
@@ -45,12 +46,12 @@
 ### 🛡️ Non-Intrusive & Privacy-First
 - **Zero Network Tampering:** Does not modify Zalo binaries, proxy connections, or inspect private chats.
 - **100% Local Storage:** All audio WAV/MP3 files stay strictly on your local disk (`C:\...`).
-- **Encrypted API Keys:** Gemini API keys are kept secure and local.
+- **Encrypted API Keys (Windows DPAPI):** Gemini API keys are encrypted at rest via Windows Data Protection API tied to your OS user account.
 
 ### ⌨️ Global Controls & Workflow
-- **Global Hotkey:** `Ctrl + Shift + R` to toggle recording anywhere.
+- **Global Hotkey & Tray Actions:** `Ctrl + Shift + R` to toggle recording anywhere, `Ctrl + B` to drop live call bookmarks, and full System Tray quick controls.
 - **Stealth Tray Companion:** Runs silently in the system tray, popping up only when a call starts.
-- **Built-in Waveform Editor:** Trim, preview, and speed up playback (0.75x to 2.0x).
+- **Real Voice Waveform & Editor:** True amplitude waveform with hover time/bookmark preview, flexible `MM:SS` audio trimmer, context menu, and 0.75x–2.0x speed control.
 
 ---
 
@@ -80,7 +81,7 @@ Or run `CHAY_BANG_PYTHON.bat` or the **ZaloRec** shortcut on your Desktop!
 
 ## 🧪 Testing
 
-Run the full automated test suite (105+ unit tests):
+Run the full automated test suite (120+ unit tests):
 ```bash
 py -3 -m unittest discover -s tests
 ```

@@ -122,8 +122,11 @@ def capture_track(role, dev_index, target, stop_signal, started, faults, lock, s
                     data = stream.read(min(CHUNK_FRAMES, available), exception_on_overflow=False)
                     f.writeframes(data)
                     frames_written += len(data) // (channels * 2)
-                    samples = array('h', data)
-                    peak = max(peak, max((abs(v) for v in samples), default=0) / 32768)
+                    even_len = len(data) - (len(data) % 2)
+                    if even_len > 0:
+                        samples = array('h', data[:even_len])
+                        lo, hi = min(samples), max(samples)
+                        peak = max(peak, max(-lo, hi) / 32768.0)
                 else:
                     # WASAPI loopback supplies no packets when the endpoint is silent.
                     # Never wait in a blocking read for packets that may never arrive.
@@ -158,6 +161,41 @@ def capture_track(role, dev_index, target, stop_signal, started, faults, lock, s
             pa.terminate()
 
 
+def compute_wav_peaks(wav_paths, bars=72) -> list[float]:
+    """O(1) constant-time waveform peak sampling across one or more WAV tracks."""
+    combined = [0.0] * bars
+    has_any = False
+    for wav_path in wav_paths:
+        try:
+            with wave.open(str(wav_path), 'rb') as wf:
+                nframes = wf.getnframes()
+                sampwidth = wf.getsampwidth()
+                nchannels = wf.getnchannels()
+                if nframes < 1 or sampwidth != 2 or nchannels < 1:
+                    continue
+                has_any = True
+                window = min(2048, max(64, nframes // bars))
+                for i in range(bars):
+                    pos = min(max(0, nframes - 1), int(i * nframes / bars))
+                    wf.setpos(pos)
+                    raw = wf.readframes(window)
+                    even_len = len(raw) - (len(raw) % 2)
+                    if even_len > 0:
+                        arr = array('h', raw[:even_len])
+                        lo, hi = min(arr), max(arr)
+                        amp = max(-lo, hi) / 32768.0
+                        if amp > combined[i]:
+                            combined[i] = amp
+        except Exception:
+            continue
+    if not has_any:
+        return []
+    top = max(combined)
+    if top <= 0.001:
+        return [0.08] * bars
+    return [round(max(0.08, min(1.0, (v / top) ** 0.7)), 3) for v in combined]
+
+
 def encode_audio(speaker_file, microphone_file, started, destination, kind, channel_mode='mixed', normalize=False, denoise=False):
     ffmpeg = find_ffmpeg()
     if not ffmpeg:
@@ -175,32 +213,25 @@ def encode_audio(speaker_file, microphone_file, started, destination, kind, chan
     for index, (role, path) in enumerate(tracks):
         cmd += ['-i', str(path)]
         delay = max(0, round(1000 * (started.get(role, origin) - origin)))
-        graph.append(f'[{index}:a]aresample={OUTPUT_RATE},adelay={delay}:all=1[a{index}]')
+        per_track = [f'aresample={OUTPUT_RATE}', f'adelay={delay}:all=1']
+        if denoise:
+            if role == 'microphone':
+                per_track.extend(['highpass=f=70', 'afftdn=nf=-25'])
+            else:
+                per_track.append('afftdn=nf=-22')
+        if normalize:
+            per_track.append('dynaudnorm=f=150:g=15:m=8:s=12:c=0')
+        graph.append(f'[{index}:a]' + ','.join(per_track) + f'[a{index}]')
     if len(tracks) == 2 and channel_mode == 'split':
         mic_idx = track_roles.index('microphone')
         spk_idx = track_roles.index('speaker')
         graph.append(f'[a{mic_idx}]aformat=channel_layouts=mono[mic_m]')
         graph.append(f'[a{spk_idx}]aformat=channel_layouts=mono[spk_m]')
-        filter_parts = ['[mic_m][spk_m]amerge=inputs=2']
+        graph.append('[mic_m][spk_m]amerge=inputs=2,alimiter=limit=0.95[out]')
     elif len(tracks) == 2:
-        filter_parts = ['[a0][a1]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0']
+        graph.append('[a0][a1]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]')
     else:
-        filter_parts = ['[a0]']
-    if denoise:
-        if filter_parts == ['[a0]']:
-            filter_parts = ['[a0]afftdn=nf=-25']
-        else:
-            filter_parts.append('afftdn=nf=-25')
-    if normalize:
-        if filter_parts == ['[a0]']:
-            filter_parts = ['[a0]dynaudnorm=f=150:g=15']
-        else:
-            filter_parts.append('dynaudnorm=f=150:g=15')
-    if filter_parts == ['[a0]']:
-        filter_parts = ['[a0]alimiter=limit=0.95[out]']
-    else:
-        filter_parts.append('alimiter=limit=0.95[out]')
-    graph.append(','.join(filter_parts))
+        graph.append('[a0]alimiter=limit=0.95[out]')
     cmd += ['-filter_complex', ';'.join(graph), '-map', '[out]', '-ac', '2', '-ar', str(OUTPUT_RATE)]
     if kind == 'MP3':
         cmd += ['-c:a', 'libmp3lame', '-b:a', '192k']
@@ -250,6 +281,7 @@ class AudioSession:
         self._live_bookmarks = []
         self._is_automatic = False
         self._filter_short_calls = True
+        self._caller_name = ''
 
     def start(self, microphone: int, speaker: int, folder: Path, file_kind: str, caller_name: str = '',
               channel_mode: str = 'mixed', normalize: bool = False, denoise: bool = False,
@@ -279,6 +311,7 @@ class AudioSession:
         self._live_bookmarks = []
         self._is_automatic = bool(is_automatic)
         self._filter_short_calls = bool(filter_short_calls)
+        self._caller_name = (caller_name or '').strip()
         self._session_date = datetime.now()
         self._ended_at = None
         filename = recording_stem(caller_name, self._session_date)
@@ -290,6 +323,7 @@ class AudioSession:
         self.recording_file = dest
         atomic_json(temp / 'session.json', {'pid': os.getpid(), 'process_created': psutil.Process().create_time(),
                     'active': True, 'destination': str(dest), 'format': file_kind,
+                    'caller_name': self._caller_name,
                     'created': self._session_date.isoformat(),
                     'session_details': dict(self.session_details)})
         self._workers = [
@@ -325,9 +359,11 @@ class AudioSession:
         while destination.exists():
             destination = destination.with_name(f'{stem}_{index}{self.recording_file.suffix}')
             index += 1
+        self._caller_name = name.strip()
         manifest = self._temporary / 'session.json'
         data = json.loads(manifest.read_text(encoding='utf-8'))
         data['destination'] = str(destination)
+        data['caller_name'] = self._caller_name
         atomic_json(manifest, data)
         self.recording_file = destination
 
@@ -429,17 +465,25 @@ class AudioSession:
             existing_ts = details.get('timestamps', [])
             combined_ts = list(existing_ts) + list(self._live_bookmarks)
             combined_ts.sort(key=lambda m: m.get('time', 0))
-            atomic_json(destination.with_suffix(destination.suffix + '.json'),
-                        {'duration': duration, 'status': label, 'sources': available,
-                         'timestamps': combined_ts,
-                         'created': datetime.now().isoformat(), 'recovered': recovering,
-                         'started_at': manifest.get('created'), 'ended_at': ended_at,
-                         'devices': details.get('devices', {}), 'purpose': details.get('purpose', 'call'),
-                         'source_durations': {r: track_duration(sources[r]) for r in available},
-                         'channel_mode': getattr(self, '_channel_mode', 'mixed'),
-                         'normalized': getattr(self, '_normalize', False),
-                         'denoised': getattr(self, '_denoise', False),
-                         'warnings': list(self._faults)})
+            saved_caller = (manifest.get('caller_name', '') if recovering
+                            else (getattr(self, '_caller_name', '') or manifest.get('caller_name', '')))
+            peaks = compute_wav_peaks([sources[r] for r in available])
+            meta_payload = {
+                'duration': duration, 'status': label, 'sources': available,
+                'caller_name': saved_caller,
+                'timestamps': combined_ts,
+                'created': datetime.now().isoformat(), 'recovered': recovering,
+                'started_at': manifest.get('created'), 'ended_at': ended_at,
+                'devices': details.get('devices', {}), 'purpose': details.get('purpose', 'call'),
+                'source_durations': {r: track_duration(sources[r]) for r in available},
+                'channel_mode': getattr(self, '_channel_mode', 'mixed'),
+                'normalized': getattr(self, '_normalize', False),
+                'denoised': getattr(self, '_denoise', False),
+                'warnings': list(self._faults),
+            }
+            if peaks:
+                meta_payload['peaks'] = peaks
+            atomic_json(destination.with_suffix(destination.suffix + '.json'), meta_payload)
             manifest = read_json(temp / 'session.json')
             manifest.update(active=False, saved_to=str(destination), ended_at=ended_at)
             atomic_json(temp / 'session.json', manifest)

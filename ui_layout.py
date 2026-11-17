@@ -84,14 +84,33 @@ def build_ui(app):
     app.audio_hint = label(capture, 'Im lặng không tự dừng bản ghi.', 11, MUTED, wraplength=650)
     app.audio_hint.pack(padx=14, pady=(8, 12))
     controls = ctk.CTkFrame(capture, fg_color='transparent')
-    controls.pack(pady=(0, 20))
-    app.record_btn = button(controls, '●  Ghi thủ công', app.manual_confirm, primary=True, width=178)
+    controls.pack(pady=(0, 12))
+    app.record_btn = button(controls, '●  Ghi thủ công', app.manual_confirm, primary=True, width=165)
     app.record_btn.pack(side='left', padx=5)
+    app.bookmark_btn = ctk.CTkButton(
+        controls, text='🚩 Đánh dấu mốc', width=150, height=40, corner_radius=12,
+        fg_color=('#FFF8EB', '#382B14'), hover_color=('#FFECC8', '#4F3C1B'),
+        text_color=('#C93400', '#FF9F0A'), text_color_disabled='#AEAEB2',
+        font=('Segoe UI', 13, 'bold'), state='disabled',
+        command=lambda: app.bookmark_from_ui() if hasattr(app, 'bookmark_from_ui') else None,
+    )
+    app.bookmark_btn.pack(side='left', padx=5)
     app.stop_btn = ctk.CTkButton(controls, text='■  Dừng & lưu', command=app.stop_recording,
-        width=178, height=40, corner_radius=12, fg_color=('#FFF0EF', '#3A2023'), hover_color=('#FFE1DE', '#542A30'),
+        width=165, height=40, corner_radius=12, fg_color=('#FFF0EF', '#3A2023'), hover_color=('#FFE1DE', '#542A30'),
         text_color=('#D93025', '#FF6961'), text_color_disabled='#AEAEB2', state='disabled')
     app.stop_btn.pack(side='left', padx=5)
-    button(capture, 'Kiểm tra âm thanh trước khi gọi', app.test_audio, width=290).pack(pady=(0, 18))
+
+    sub_controls = ctk.CTkFrame(capture, fg_color='transparent')
+    sub_controls.pack(pady=(0, 18))
+    button(sub_controls, 'Kiểm tra âm thanh trước khi gọi', app.test_audio, width=255).pack(side='left', padx=4)
+    app.listen_last_btn = ctk.CTkButton(
+        sub_controls, text='▶ Nghe bản vừa lưu', width=165, height=40, corner_radius=12,
+        fg_color=('#E8F8EE', '#163322'), hover_color=('#D1F0DC', '#1E472F'),
+        text_color=('#1E7E34', '#30D158'), text_color_disabled='#AEAEB2',
+        font=('Segoe UI', 13, 'bold'), state='disabled',
+        command=lambda: app.play_last_saved() if hasattr(app, 'play_last_saved') else None,
+    )
+    app.listen_last_btn.pack(side='left', padx=4)
 
     automation = card(record)
     app.auto_switch = ctk.CTkSwitch(automation, text='Tự ghi khi có cuộc gọi', command=app.toggle_auto_record,
@@ -189,6 +208,15 @@ def build_ui(app):
     if app.detector.allow_new_windows:
         app.detector_switch.select()
 
+    app.short_call_switch = ctk.CTkSwitch(
+        background, text='Tự động bỏ qua cuộc gọi nhỡ / quá ngắn (< 5 giây)',
+        command=lambda: app.toggle_short_calls() if hasattr(app, 'toggle_short_calls') else None,
+        progress_color=BLUE, text_color=TEXT,
+    )
+    app.short_call_switch.pack(anchor='w', padx=20, pady=8)
+    if getattr(app, 'filter_short_calls', True):
+        app.short_call_switch.select()
+
     app.hotkey_switch = ctk.CTkSwitch(background, text='Phím tắt toàn hệ thống: Ctrl + Shift + R (Bắt đầu / Dừng)',
         command=lambda: app.toggle_hotkey() if hasattr(app, 'toggle_hotkey') else None, progress_color=BLUE, text_color=TEXT)
     app.hotkey_switch.pack(anchor='w', padx=20, pady=8)
@@ -215,15 +243,36 @@ def build_ui(app):
 
     ai_card = card(settings)
     label(ai_card, 'Trợ lý AI bóc băng & Tóm tắt cuộc gọi (Google Gemini AI)', 18, bold=True).pack(anchor='w', padx=20, pady=(16, 4))
-    label(ai_card, 'Dùng để bóc băng và tóm tắt cuộc họp trong Thư viện bản ghi.', 12, MUTED).pack(anchor='w', padx=20, pady=(0, 8))
-    app.gemini_key_entry = ctk.CTkEntry(ai_card, placeholder_text='Dán Gemini API Key (miễn phí tại aistudio.google.com)…',
-        height=36, show='•')
-    app.gemini_key_entry.pack(fill='x', padx=20, pady=(0, 8))
+    label(ai_card, 'Dùng để bóc băng & tóm tắt biên bản họp. API Key được mã hóa bảo mật bằng Windows DPAPI trên máy bạn.', 12, MUTED, wraplength=640, justify='left').pack(anchor='w', padx=20, pady=(0, 8))
+    key_row = ctk.CTkFrame(ai_card, fg_color='transparent')
+    key_row.pack(fill='x', padx=20, pady=(0, 6))
+    app.gemini_key_entry = ctk.CTkEntry(
+        key_row, placeholder_text='Dán Gemini API Key (miễn phí tại aistudio.google.com)…',
+        height=36, show='•',
+    )
+    app.gemini_key_entry.pack(side='left', fill='x', expand=True, padx=(0, 6))
     if getattr(app, 'gemini_api_key', ''):
         app.gemini_key_entry.insert(0, app.gemini_api_key)
+
+    def _toggle_key_visibility():
+        cur = app.gemini_key_entry.cget('show')
+        app.gemini_key_entry.configure(show='' if cur == '•' else '•')
+        app.show_key_btn.configure(text='Ẩn' if cur == '•' else 'Hiện')
+
+    app.show_key_btn = button(key_row, 'Hiện', _toggle_key_visibility, width=68)
+    app.show_key_btn.pack(side='right')
+
+    app.gemini_status_label = label(
+        ai_card,
+        '✓ Đã cấu hình Gemini API Key (đã mã hóa DPAPI).' if getattr(app, 'gemini_api_key', '') else 'Chưa nhập Gemini API Key.',
+        11, MUTED, wraplength=640, justify='left',
+    )
+    app.gemini_status_label.pack(anchor='w', padx=20, pady=(0, 4))
+
     ai_btn_row = ctk.CTkFrame(ai_card, fg_color='transparent')
     ai_btn_row.pack(fill='x', padx=16, pady=(4, 16))
     button(ai_btn_row, 'Lưu API Key', lambda: app.save_gemini_key() if hasattr(app, 'save_gemini_key') else None, primary=True).pack(side='left', padx=4)
+    button(ai_btn_row, 'Kiểm tra kết nối AI', lambda: app.test_gemini_key() if hasattr(app, 'test_gemini_key') else None).pack(side='left', padx=4)
     button(ai_btn_row, 'Xóa Key', lambda: app.clear_gemini_key() if hasattr(app, 'clear_gemini_key') else None).pack(side='left', padx=4)
 
     support = card(settings)

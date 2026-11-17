@@ -4,7 +4,11 @@ from pathlib import Path
 import json
 import os
 import re
+import threading
+import uuid
 import wave
+
+_METADATA_LOCK = threading.RLock()
 
 import psutil
 import subprocess
@@ -20,9 +24,16 @@ def read_json(path):
 
 def atomic_json(path, data):
     path = Path(path)
-    temporary = path.with_suffix(path.suffix + '.writing')
-    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
-    temporary.replace(path)
+    temporary = path.with_name(f'.{path.name}.{uuid.uuid4().hex[:8]}.writing')
+    try:
+        temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+        temporary.replace(path)
+    finally:
+        if temporary.exists():
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def unique_path(path):
@@ -45,6 +56,135 @@ def track_duration(path):
             return wav.getnframes() / wav.getframerate()
     except (OSError, EOFError, wave.Error):
         return 0.0
+
+
+def parse_time_input(text: str) -> float:
+    """Parse either seconds ('90.5') or MM:SS / HH:MM:SS ('01:30', '1:05:30') into seconds."""
+    raw = str(text or '').strip()
+    if not raw:
+        raise ValueError('Vui lòng nhập mốc thời gian (ví dụ: 01:30 hoặc 90).')
+    if ':' in raw:
+        parts = raw.split(':')
+        if len(parts) not in (2, 3):
+            raise ValueError('Định dạng thời gian không hợp lệ. Hãy nhập MM:SS, HH:MM:SS hoặc số giây.')
+        try:
+            nums = [float(p.strip()) for p in parts]
+        except ValueError:
+            raise ValueError('Mốc thời gian chỉ được chứa chữ số (ví dụ: 01:30).') from None
+        if any(n < 0 for n in nums):
+            raise ValueError('Thời gian không được âm.')
+        if len(nums) == 2:
+            return nums[0] * 60.0 + nums[1]
+        return nums[0] * 3600.0 + nums[1] * 60.0 + nums[2]
+    try:
+        val = float(raw.replace(',', '.'))
+    except ValueError:
+        raise ValueError('Thời gian không hợp lệ. Nhập số giây (vd: 45.5) hoặc phút:giây (vd: 00:45).') from None
+    if val < 0:
+        raise ValueError('Thời gian không được âm.')
+    return val
+
+
+def probe_audio_duration(path) -> float:
+    """Return accurate audio duration in seconds for both WAV and MP3 files."""
+    path = Path(path)
+    sidecar = path.with_suffix(path.suffix + '.json')
+    meta = read_json(sidecar)
+    try:
+        dur = float(meta.get('duration') or 0.0)
+        if dur > 0 and __import__('math').isfinite(dur):
+            return dur
+    except (TypeError, ValueError, OverflowError):
+        pass
+    wav_dur = track_duration(path)
+    if wav_dur > 0:
+        return wav_dur
+    try:
+        from audio_engine import find_ffmpeg
+        ffmpeg = find_ffmpeg()
+        if ffmpeg and path.is_file():
+            proc = subprocess.run(
+                [ffmpeg, '-hide_banner', '-nostdin', '-i', str(path)],
+                capture_output=True, text=True, timeout=8,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+            )
+            m = re.search(r'Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)', proc.stderr or '')
+            if m:
+                dur = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+                if dur > 0:
+                    try:
+                        update_record_metadata(path, duration=round(dur, 2))
+                    except Exception:
+                        pass
+                    return dur
+    except Exception:
+        pass
+    return 0.0
+
+
+def extract_audio_peaks(path, bars=72) -> list[float]:
+    """Return real normalized waveform peaks (cached in sidecar JSON once computed)."""
+    from array import array
+    path = Path(path)
+    if not path.is_file():
+        return []
+    sidecar = path.with_suffix(path.suffix + '.json')
+    meta = read_json(sidecar)
+    cached = meta.get('peaks')
+    if isinstance(cached, list) and len(cached) == bars:
+        try:
+            return [max(0.05, min(1.0, float(x))) for x in cached]
+        except (TypeError, ValueError):
+            pass
+    if path.suffix.lower() == '.wav':
+        from audio_engine import compute_wav_peaks
+        peaks = compute_wav_peaks([path], bars=bars)
+        if peaks:
+            try:
+                update_record_metadata(path, peaks=peaks)
+            except Exception:
+                pass
+            return peaks
+    try:
+        from audio_engine import find_ffmpeg
+        ffmpeg = find_ffmpeg()
+        if not ffmpeg:
+            return []
+        proc = subprocess.run(
+            [ffmpeg, '-hide_banner', '-loglevel', 'error', '-nostdin',
+             '-i', str(path), '-vn', '-ac', '1', '-ar', '1000', '-f', 's16le', '-'],
+            capture_output=True, timeout=20,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        )
+        raw = proc.stdout or b''
+        even_len = len(raw) - (len(raw) % 2)
+        if proc.returncode != 0 or even_len < 4:
+            return []
+        samples = array('h', raw[:even_len])
+        total = len(samples)
+        peaks_raw = []
+        for i in range(bars):
+            s0 = int(i * total / bars)
+            s1 = max(s0 + 1, int((i + 1) * total / bars))
+            chunk = samples[s0:min(total, s1)]
+            if chunk:
+                lo, hi = min(chunk), max(chunk)
+                peaks_raw.append(max(-lo, hi) / 32768.0)
+            else:
+                peaks_raw.append(0.0)
+        top = max(peaks_raw, default=0.0)
+        peaks = ([0.08] * bars if top <= 0.001
+                 else [round(max(0.08, min(1.0, (v / top) ** 0.7)), 3) for v in peaks_raw])
+        updates = {'peaks': peaks}
+        if not meta.get('duration'):
+            updates['duration'] = round(total / 1000.0, 2)
+        try:
+            update_record_metadata(path, **updates)
+        except Exception:
+            pass
+        return peaks
+    except Exception:
+        return []
 
 
 def live_owner(manifest):
@@ -195,15 +335,16 @@ def search_key(text):
 
 def update_record_metadata(path, **changes):
     path = Path(path)
-    if not path.is_file():
-        raise FileNotFoundError('Bản ghi đã được di chuyển hoặc xóa.')
-    sidecar = path.with_suffix(path.suffix + '.json')
-    data = read_json(sidecar)
-    # Preserve the recording date before creating metadata for a legacy file.
-    data.setdefault('started_at', datetime.fromtimestamp(path.stat().st_mtime).isoformat())
-    data.update(changes)
-    atomic_json(sidecar, data)
-    return data
+    with _METADATA_LOCK:
+        if not path.is_file():
+            raise FileNotFoundError('Bản ghi đã được di chuyển hoặc xóa.')
+        sidecar = path.with_suffix(path.suffix + '.json')
+        data = read_json(sidecar)
+        # Preserve the recording date before creating metadata for a legacy file.
+        data.setdefault('started_at', datetime.fromtimestamp(path.stat().st_mtime).isoformat())
+        data.update(changes)
+        atomic_json(sidecar, data)
+        return data
 
 
 def filter_records(records, query='', period='Tất cả ngày', starred=False, order='Mới nhất'):
@@ -365,26 +506,28 @@ def cleanup_stale_temp_files(folder, audio_checks_folder=None, max_age_hours=1.0
 
 def add_timestamp_mark(path, seconds, label=''):
     path = Path(path)
-    sidecar = path.with_suffix(path.suffix + '.json')
-    data = read_json(sidecar)
-    marks = data.setdefault('timestamps', [])
-    sec = max(0.0, round(float(seconds), 1))
-    tag = str(label).strip() or f'{int(sec//60):02d}:{int(sec%60):02d}'
-    marks.append({'time': sec, 'label': tag})
-    marks.sort(key=lambda m: m['time'])
-    atomic_json(sidecar, data)
-    return data
+    with _METADATA_LOCK:
+        sidecar = path.with_suffix(path.suffix + '.json')
+        data = read_json(sidecar)
+        marks = data.setdefault('timestamps', [])
+        sec = max(0.0, round(float(seconds), 1))
+        tag = str(label).strip() or f'{int(sec//60):02d}:{int(sec%60):02d}'
+        marks.append({'time': sec, 'label': tag})
+        marks.sort(key=lambda m: m['time'])
+        atomic_json(sidecar, data)
+        return data
 
 
 def remove_timestamp_mark(path, index):
     path = Path(path)
-    sidecar = path.with_suffix(path.suffix + '.json')
-    data = read_json(sidecar)
-    marks = data.get('timestamps', [])
-    if 0 <= index < len(marks):
-        marks.pop(index)
-        atomic_json(sidecar, data)
-    return data
+    with _METADATA_LOCK:
+        sidecar = path.with_suffix(path.suffix + '.json')
+        data = read_json(sidecar)
+        marks = data.get('timestamps', [])
+        if 0 <= index < len(marks):
+            marks.pop(index)
+            atomic_json(sidecar, data)
+        return data
 
 
 def trim_audio(source_path, start_seconds, end_seconds, destination_path=None):
@@ -566,90 +709,366 @@ def format_call_minutes(path, metadata=None):
     return "\n".join(lines)
 
 
-def transcribe_with_gemini(api_key, path, model='gemini-2.5-flash', task='transcribe'):
-    import base64
+def format_call_minutes_markdown(path, metadata=None) -> str:
+    """Format call minutes as clean Markdown (.md)."""
+    path = Path(path)
+    if metadata is None:
+        metadata = read_json(path.with_suffix(path.suffix + '.json'))
+
+    def _fmt_time(iso_str):
+        try:
+            return datetime.fromisoformat(iso_str).strftime('%H:%M:%S ngày %d/%m/%Y')
+        except (ValueError, TypeError):
+            return str(iso_str or 'Không rõ')
+
+    caller = metadata.get('caller_name') or metadata.get('name') or path.stem
+    started = _fmt_time(metadata.get('started_at'))
+    dur = metadata.get('duration')
+    dur_str = f"{int(dur // 60):02d} phút {int(dur % 60):02d} giây" if isinstance(dur, (int, float)) else "Chưa xác định"
+
+    md = [
+        f"# 📋 Biên Bản Cuộc Gọi Zalo — {caller}",
+        "",
+        "| Thông tin | Chi tiết |",
+        "| :--- | :--- |",
+        f"| **Người liên hệ** | {caller} |",
+        f"| **Thời gian gọi** | {started} |",
+        f"| **Thời lượng** | {dur_str} |",
+        f"| **Tệp ghi âm** | `{path.name}` |",
+        "",
+    ]
+    if metadata.get('summary', '').strip():
+        md.extend(["## 📌 Tóm tắt & Việc cần làm", "", metadata['summary'].strip(), ""])
+    timestamps = metadata.get('timestamps', [])
+    if timestamps:
+        md.extend(["## ⏱ Các mốc thời gian đánh dấu", ""])
+        for ts in timestamps:
+            sec = ts.get('time', 0)
+            md.append(f"- **`[{int(sec//60):02d}:{int(sec%60):02d}]`** {ts.get('label', '')}")
+        md.append("")
+    if metadata.get('note', '').strip():
+        md.extend(["## 📝 Ghi chú riêng", "", metadata['note'].strip(), ""])
+    if metadata.get('transcription', '').strip():
+        md.extend(["## 🎙 Toàn văn bóc băng (Transcript)", "", metadata['transcription'].strip(), ""])
+    md.extend(["---", "*Xuất tự động từ phần mềm **ZaloRec** • Hỗ trợ bởi Google Gemini AI*"])
+    return "\n".join(md)
+
+
+def format_call_minutes_word_html(path, metadata=None) -> str:
+    """Generate a rich Microsoft Word (.doc) compatible HTML document with clean Vietnamese styling."""
+    import html as html_lib
+    path = Path(path)
+    if metadata is None:
+        metadata = read_json(path.with_suffix(path.suffix + '.json'))
+
+    def _fmt_time(iso_str):
+        try:
+            return datetime.fromisoformat(iso_str).strftime('%H:%M:%S ngày %d/%m/%Y')
+        except (ValueError, TypeError):
+            return str(iso_str or 'Không rõ')
+
+    def _esc(val):
+        return html_lib.escape(str(val or '')).replace('\n', '<br>')
+
+    caller = metadata.get('caller_name') or metadata.get('name') or path.stem
+    started = _fmt_time(metadata.get('started_at'))
+    dur = metadata.get('duration')
+    dur_str = f"{int(dur // 60):02d} phút {int(dur % 60):02d} giây" if isinstance(dur, (int, float)) else "Chưa xác định"
+
+    sections = []
+    if metadata.get('summary', '').strip():
+        sections.append(
+            "<h2 style='color:#0A84FF;border-bottom:1px solid #D1D1D6;padding-bottom:4pt;'>📌 Tóm tắt nội dung & Việc cần làm</h2>"
+            f"<div style='background:#F2F8FF;border-left:4px solid #0A84FF;padding:10pt;line-height:1.5;'>{_esc(metadata['summary'].strip())}</div>"
+        )
+    timestamps = metadata.get('timestamps', [])
+    if timestamps:
+        items = "".join(
+            f"<li><b>[{int(ts.get('time', 0)//60):02d}:{int(ts.get('time', 0)%60):02d}]</b> {_esc(ts.get('label', ''))}</li>"
+            for ts in timestamps
+        )
+        sections.append(
+            "<h2 style='color:#C93400;border-bottom:1px solid #D1D1D6;padding-bottom:4pt;'>⏱ Các mốc thời gian quan trọng</h2>"
+            f"<ul style='line-height:1.5;'>{items}</ul>"
+        )
+    if metadata.get('note', '').strip():
+        sections.append(
+            "<h2 style='color:#248A3D;border-bottom:1px solid #D1D1D6;padding-bottom:4pt;'>📝 Ghi chú riêng</h2>"
+            f"<p style='line-height:1.5;'>{_esc(metadata['note'].strip())}</p>"
+        )
+    if metadata.get('transcription', '').strip():
+        sections.append(
+            "<h2 style='color:#1C1C1E;border-bottom:1px solid #D1D1D6;padding-bottom:4pt;'>🎙 Toàn văn bản bóc băng (Transcript)</h2>"
+            f"<div style='line-height:1.6;color:#2C2C2E;'>{_esc(metadata['transcription'].strip())}</div>"
+        )
+
+    return f"""<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
+<head><meta charset='utf-8'><title>Biên bản cuộc gọi - {html_lib.escape(caller)}</title></head>
+<body style='font-family:"Segoe UI",Arial,sans-serif;font-size:11pt;color:#1C1C1E;margin:24pt;'>
+  <h1 style='color:#0066CC;margin-bottom:4pt;'>BIÊN BẢN TÓM TẮT CUỘC GỌI ZALO</h1>
+  <p style='color:#636366;margin-top:0;'>Xuất từ phần mềm ZaloRec • Hỗ trợ bởi Google Gemini AI</p>
+  <table style='border-collapse:collapse;width:100%;margin:12pt 0;border:1px solid #D1D1D6;'>
+    <tr><td style='padding:6pt 10pt;background:#F2F2F7;width:150pt;'><b>Người liên hệ</b></td><td style='padding:6pt 10pt;'>{_esc(caller)}</td></tr>
+    <tr><td style='padding:6pt 10pt;background:#F2F2F7;'><b>Thời gian gọi</b></td><td style='padding:6pt 10pt;'>{_esc(started)}</td></tr>
+    <tr><td style='padding:6pt 10pt;background:#F2F2F7;'><b>Thời lượng</b></td><td style='padding:6pt 10pt;'>{_esc(dur_str)}</td></tr>
+    <tr><td style='padding:6pt 10pt;background:#F2F2F7;'><b>Tệp ghi âm</b></td><td style='padding:6pt 10pt;'>{_esc(path.name)}</td></tr>
+  </table>
+  {''.join(sections)}
+</body></html>"""
+
+
+def verify_gemini_api_key(api_key: str) -> str:
+    """Verify a Gemini API key in <1s without consuming generation tokens."""
     import urllib.request
     import urllib.error
-    api_key = api_key.strip()
+    key = (api_key or '').strip()
+    if not key:
+        raise ValueError('Vui lòng nhập Gemini API Key trước khi kiểm tra.')
+    url = f'https://generativelanguage.googleapis.com/v1beta/models?key={key}'
+    req = urllib.request.Request(url, method='GET')
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            body = json.loads(resp.read().decode('utf-8'))
+            models = [m.get('name', '').split('/')[-1] for m in body.get('models', []) if 'gemini' in m.get('name', '')]
+            return f'Kết nối thành công! Tài khoản hỗ trợ {len(models)} model Gemini.'
+    except urllib.error.HTTPError as ex:
+        err_msg = ex.read().decode('utf-8', errors='ignore')
+        if ex.code in (400, 401, 403):
+            raise RuntimeError(f'API Key không hợp lệ hoặc đã bị thu hồi (HTTP {ex.code}). Hãy kiểm tra lại tại aistudio.google.com.') from ex
+        raise RuntimeError(f'Máy chủ Gemini phản hồi lỗi HTTP {ex.code}: {err_msg[:120]}') from ex
+    except Exception as ex:
+        raise RuntimeError(f'Không thể kết nối tới Google Gemini: {ex}') from ex
+
+
+def _call_gemini_generate(api_key: str, parts_payload: list, model: str) -> str:
+    import urllib.request
+    import urllib.error
+    req_data = json.dumps({'contents': [{'parts': parts_payload}]}).encode('utf-8')
+    models_to_try = [model]
+    for fallback in ('gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-1.5-flash'):
+        if fallback not in models_to_try:
+            models_to_try.append(fallback)
+
+    last_error = None
+    last_err_msg = ''
+    for m in models_to_try:
+        url = f'https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={api_key}'
+        req = urllib.request.Request(url, data=req_data, headers={'Content-Type': 'application/json'}, method='POST')
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                body = json.loads(resp.read().decode('utf-8'))
+                candidates = body.get('candidates') or []
+                if not candidates:
+                    block_reason = body.get('promptFeedback', {}).get('blockReason', 'Không rõ')
+                    raise RuntimeError(f'Gemini không phản hồi văn bản (Bị chặn: {block_reason}).')
+                parts = candidates[0].get('content', {}).get('parts', [])
+                text = ''.join(p.get('text', '') for p in parts if isinstance(p, dict)).strip()
+                if not text:
+                    finish_reason = candidates[0].get('finishReason', 'Không có nội dung')
+                    raise RuntimeError(f'Gemini không tạo được văn bản (Lý do: {finish_reason}).')
+                return text
+        except urllib.error.HTTPError as ex:
+            last_error = ex
+            try:
+                last_err_msg = ex.read().decode('utf-8', errors='ignore')
+            finally:
+                try:
+                    ex.close()
+                except Exception:
+                    pass
+            if ex.code in (404, 429, 500, 502, 503, 504):
+                continue
+            if ex.code in (400, 401, 403):
+                raise RuntimeError(
+                    f'Lỗi xác thực Gemini API ({ex.code}): Vui lòng kiểm tra lại Google Gemini API Key trong Cài đặt '
+                    f'(lấy key miễn phí tại https://aistudio.google.com/app/apikey). Chi tiết: {last_err_msg[:120]}'
+                ) from ex
+            raise RuntimeError(f'Lỗi Gemini API ({ex.code}): {last_err_msg[:200]}') from ex
+        except RuntimeError:
+            raise
+        except Exception as ex:
+            raise RuntimeError(f'Không kết nối được Gemini API: {ex}') from ex
+
+    if last_error is not None:
+        if last_error.code == 429:
+            raise RuntimeError('Đã chạm giới hạn lượt gọi miễn phí (HTTP 429) trên các model Gemini. Vui lòng đợi khoảng 30–60 giây rồi thử lại.') from last_error
+        raise RuntimeError(f'Không tìm thấy model AI khả dụng (HTTP {last_error.code}): {last_err_msg[:150] or "Vui lòng thử lại sau."}') from last_error
+    raise RuntimeError('Không thể gửi yêu cầu tới Gemini AI.')
+
+
+def _split_audio_chunks_for_gemini(source: Path, segment_sec: int = 2400) -> list[tuple[Path, int]]:
+    """Split ultra-long recordings into speech-optimized MP3 chunks under 20MB."""
+    import uuid
+    from audio_engine import find_ffmpeg
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        raise ValueError('Không tìm thấy FFmpeg để chia nhỏ bản ghi dài.')
+    total_dur = probe_audio_duration(source)
+    if total_dur <= 0:
+        total_dur = 7200.0
+    chunks = []
+    offset = 0
+    while offset < total_dur:
+        chunk_file = source.parent / f'~gemini_opt_{uuid.uuid4().hex}.mp3'
+        cmd = [
+            ffmpeg, '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
+            '-ss', str(offset), '-t', str(segment_sec),
+            '-i', str(source), '-vn', '-ac', '1', '-ar', '16000',
+            '-c:a', 'libmp3lame', '-b:a', '24k', str(chunk_file),
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if proc.returncode != 0 or not chunk_file.is_file() or chunk_file.stat().st_size < 128:
+            chunk_file.unlink(missing_ok=True)
+            break
+        chunks.append((chunk_file, offset))
+        offset += segment_sec
+    if not chunks:
+        raise RuntimeError('Không thể chia nhỏ bản ghi âm thanh dài cho AI.')
+    return chunks
+
+
+def transcribe_with_gemini(api_key, path, model='gemini-2.5-flash', task='transcribe'):
+    import base64
+    api_key = (api_key or '').strip()
     if not api_key:
         raise ValueError('Chưa nhập Gemini API Key. Vui lòng nhập API Key trong Cài đặt (lấy key miễn phí tại https://aistudio.google.com/app/apikey).')
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError('Không tìm thấy file âm thanh.')
 
-    upload_path, is_temp = prepare_audio_for_gemini(path)
+    meta = read_json(path.with_suffix(path.suffix + '.json'))
+    caller = (meta.get('caller_name') or '').strip()
+    channel_mode = meta.get('channel_mode', 'mixed')
+    speaker_hint = ''
+    if caller:
+        speaker_hint += f' Người liên hệ trong cuộc gọi là "{caller}".'
+    if channel_mode == 'split':
+        speaker_hint += ' Kênh âm thanh Trái là giọng của Bạn (người dùng), kênh Phải là giọng của Đối tác/Khách.'
+
+    summary_format = (
+        '📌 TÓM TẮT NỘI DUNG CUỘC GỌI:\n'
+        '- (3-6 gạch đầu dòng tóm tắt các vấn đề cốt lõi, số liệu, thỏa thuận được thảo luận)\n\n'
+        '✅ DANH SÁCH VIỆC CẦN LÀM (ACTION ITEMS):\n'
+        '- (Các cam kết, nhiệm vụ, người phụ trách, thời hạn, mốc hẹn gặp hoặc thanh toán nếu có)\n\n'
+        '💡 ĐÁNH GIÁ THÁI ĐỘ / CẢM XÚC:\n'
+        '- (Tích cực / Hợp tác / Bình thường / Căng thẳng kèm lý do ngắn gọn)'
+    )
+
+    if task == 'summary':
+        prompt = (
+            f'Bạn là thư ký chuyên nghiệp.{speaker_hint} '
+            'Hãy nghe bản ghi âm cuộc gọi này và thực hiện tóm tắt chi tiết bằng tiếng Việt theo định dạng sau:\n\n'
+            + summary_format
+        )
+    elif task == 'both':
+        prompt = (
+            f'Bạn là thư ký chuyên nghiệp.{speaker_hint} '
+            'Hãy nghe bản ghi âm cuộc gọi này và thực hiện ĐỒNG THỜI 2 phần bằng tiếng Việt, '
+            'ngăn cách chính xác giữa Phần 1 và Phần 2 bằng dòng chữ `===TRANSCRIPT===`:\n\n'
+            'PHẦN 1 (Tóm tắt):\n'
+            + summary_format +
+            '\n\n===TRANSCRIPT===\n'
+            'PHẦN 2 (Bóc băng chi tiết toàn bộ hội thoại):\n'
+            '- Ghi rõ vai người nói (Bạn / Tên đối tác hoặc Người gọi / Người nhận) và mốc thời gian `[MM:SS]`.\n'
+            '- Bóc băng đầy đủ, chính xác, trình bày sạch sẽ.'
+        )
+    else:
+        prompt = (
+            f'Bạn là thư ký chuyên nghiệp.{speaker_hint} '
+            'Hãy nghe bản ghi âm cuộc gọi này và bóc băng chi tiết toàn bộ nội dung hội thoại bằng tiếng Việt:\n'
+            '- Ghi rõ vai người nói nếu phân biệt được (Bạn / Người gọi / Người nhận hoặc Tên).\n'
+            '- Kèm mốc thời gian `[MM:SS]` theo diễn biến cuộc trò chuyện.\n'
+            'Trình bày rõ ràng, sạch sẽ, chuẩn xác.'
+        )
+
+    # Fast-path: if summarizing and a detailed transcript (>= 120 chars) already exists, summarize instantly from text!
+    existing_transcript = (meta.get('transcription') or '').strip()
+    if task == 'summary' and len(existing_transcript) >= 120:
+        text_prompt = (
+            f'Bạn là thư ký chuyên nghiệp.{speaker_hint} '
+            'Dựa trên toàn văn bản bóc băng cuộc gọi dưới đây, hãy tóm tắt chi tiết bằng tiếng Việt theo định dạng sau:\n\n'
+            + summary_format
+            + '\n\n--- BẢN BÓC BĂNG CUỘC GỌI ---\n'
+            + existing_transcript
+        )
+        summary_text = _call_gemini_generate(api_key, [{'text': text_prompt}], model)
+        update_record_metadata(path, summary=summary_text)
+        return summary_text
+
+    temp_files_to_clean = []
     try:
-        raw_bytes = upload_path.read_bytes()
-        b64 = base64.b64encode(raw_bytes).decode('ascii')
-        mime = 'audio/mp3' if upload_path.suffix.lower() == '.mp3' else 'audio/wav'
-        if task == 'summary':
-            prompt = (
-                'Bạn là thư ký chuyên nghiệp. Hãy nghe bản ghi âm cuộc gọi này và thực hiện tóm tắt chi tiết bằng tiếng Việt theo định dạng sau:\n\n'
-                '📌 TÓM TẮT NỘI DUNG CUỘC GỌI:\n'
-                '- (3-5 gạch đầu dòng tóm tắt các vấn đề cốt lõi được thảo luận)\n\n'
-                '✅ DANH SÁCH VIỆC CẦN LÀM (ACTION ITEMS):\n'
-                '- (Các cam kết, nhiệm vụ, thời hạn, mốc hẹn gặp hoặc thanh toán nếu có)\n\n'
-                '💡 ĐÁNH GIÁ THÁI ĐỘ / CẢM XÚC:\n'
-                '- (Tích cực / Hợp tác / Bình thường / Căng thẳng kèm lý do ngắn gọn)'
-            )
-        else:
-            prompt = (
-                'Bạn là thư ký chuyên nghiệp. Hãy nghe bản ghi âm cuộc gọi này và bóc băng chi tiết toàn bộ nội dung hội thoại bằng tiếng Việt:\n'
-                '- Ghi rõ vai người nói nếu phân biệt được (Người gọi / Người nhận hoặc Tên).\n'
-                '- Kèm mốc thời gian nếu có.\n'
-                'Trình bày rõ ràng, sạch sẽ, chuẩn xác.'
-            )
-        payload = {
-            'contents': [{
-                'parts': [
-                    {'text': prompt},
-                    {'inline_data': {'mime_type': mime, 'data': b64}}
-                ]
-            }]
-        }
-        req_data = json.dumps(payload).encode('utf-8')
-        models_to_try = [model]
-        for fallback in ('gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-2.0-flash-lite', 'gemini-2.5-flash'):
-            if fallback not in models_to_try:
-                models_to_try.append(fallback)
+        try:
+            upload_path, is_temp = prepare_audio_for_gemini(path)
+            if is_temp:
+                temp_files_to_clean.append(upload_path)
+            chunks = [(upload_path, 0)]
+        except ValueError:
+            # Ultra-long call (> 20MB even after compression): split into 40-minute MP3 chunks!
+            chunks = _split_audio_chunks_for_gemini(path)
+            temp_files_to_clean.extend(p for p, _ in chunks)
 
-        last_error = None
-        for m in models_to_try:
-            url = f'https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={api_key}'
-            req = urllib.request.Request(url, data=req_data, headers={'Content-Type': 'application/json'}, method='POST')
-            try:
-                with urllib.request.urlopen(req, timeout=90) as resp:
-                    body = json.loads(resp.read().decode('utf-8'))
-                    candidates = body.get('candidates') or []
-                    if not candidates:
-                        block_reason = body.get('promptFeedback', {}).get('blockReason', 'Không rõ')
-                        raise RuntimeError(f'Gemini không phản hồi văn bản (Bị chặn: {block_reason}).')
-                    parts = candidates[0].get('content', {}).get('parts', [])
-                    text = parts[0].get('text', '') if parts and isinstance(parts[0], dict) else ''
-                    if not text:
-                        finish_reason = candidates[0].get('finishReason', 'Không có nội dung')
-                        raise RuntimeError(f'Gemini không tạo được văn bản (Lý do: {finish_reason}).')
-                    if task == 'summary':
-                        update_record_metadata(path, summary=text)
-                    else:
-                        update_record_metadata(path, transcription=text)
-                    return text
-            except urllib.error.HTTPError as ex:
-                last_error = ex
-                if ex.code == 404:
-                    continue
-                err_msg = ex.read().decode('utf-8', errors='ignore')
-                if ex.code in (400, 401, 403):
-                    raise RuntimeError(f'Lỗi xác thực Gemini API ({ex.code}): Vui lòng kiểm tra lại Google Gemini API Key trong Cài đặt (lấy key miễn phí tại https://aistudio.google.com/app/apikey). Chi tiết: {err_msg[:120]}') from ex
-                raise RuntimeError(f'Lỗi Gemini API ({ex.code}): {err_msg[:200]}') from ex
-            except Exception as ex:
-                raise RuntimeError(f'Không kết nối được Gemini API: {ex}') from ex
+        if len(chunks) == 1:
+            raw_bytes = chunks[0][0].read_bytes()
+            b64 = base64.b64encode(raw_bytes).decode('ascii')
+            mime = 'audio/mp3' if chunks[0][0].suffix.lower() == '.mp3' else 'audio/wav'
+            result = _call_gemini_generate(
+                api_key,
+                [{'text': prompt}, {'inline_data': {'mime_type': mime, 'data': b64}}],
+                model,
+            )
+            if task == 'both':
+                if '===TRANSCRIPT===' in result:
+                    sum_part, trans_part = result.split('===TRANSCRIPT===', 1)
+                else:
+                    sum_part, trans_part = result, ''
+                sum_part = sum_part.replace('PHẦN 1 (Tóm tắt):', '').strip()
+                trans_part = re.sub(r'^PHẦN 2[^:]*:\s*', '', trans_part.strip())
+                updates = {'summary': sum_part}
+                if trans_part:
+                    updates['transcription'] = trans_part
+                update_record_metadata(path, **updates)
+                return sum_part
+            if task == 'summary':
+                update_record_metadata(path, summary=result)
+            else:
+                update_record_metadata(path, transcription=result)
+            return result
 
-        if last_error:
-            raise RuntimeError(f'Không tìm thấy model AI phù hợp ({last_error.code}): Vui lòng thử lại sau.') from last_error
+        # Multi-chunk processing for multi-hour recordings
+        chunk_transcripts = []
+        for idx, (chunk_path, offset_sec) in enumerate(chunks, 1):
+            b64 = base64.b64encode(chunk_path.read_bytes()).decode('ascii')
+            offset_label = f'{offset_sec // 3600:02d}:{(offset_sec % 3600) // 60:02d}:{offset_sec % 60:02d}'
+            chunk_prompt = (
+                f'Bạn là thư ký chuyên nghiệp.{speaker_hint} '
+                f'Đây là phần {idx}/{len(chunks)} của cuộc gọi dài (bắt đầu từ mốc {offset_label}). '
+                'Hãy bóc băng chi tiết toàn bộ hội thoại trong phần này bằng tiếng Việt, ghi rõ vai người nói.'
+            )
+            part_text = _call_gemini_generate(
+                api_key,
+                [{'text': chunk_prompt}, {'inline_data': {'mime_type': 'audio/mp3', 'data': b64}}],
+                model,
+            )
+            chunk_transcripts.append(f'--- Phần {idx}/{len(chunks)} (từ {offset_label}) ---\n{part_text}')
+
+        full_transcript = '\n\n'.join(chunk_transcripts)
+        if task in ('transcribe', 'both'):
+            update_record_metadata(path, transcription=full_transcript)
+        if task in ('summary', 'both'):
+            synth_prompt = (
+                f'Bạn là thư ký chuyên nghiệp.{speaker_hint} '
+                'Dưới đây là toàn văn bản bóc băng của một cuộc gọi dài. Hãy tổng hợp và tóm tắt bằng tiếng Việt theo định dạng:\n\n'
+                + summary_format + '\n\n--- TOÀN VĂN CUỘC GỌI ---\n' + full_transcript
+            )
+            summary_text = _call_gemini_generate(api_key, [{'text': synth_prompt}], model)
+            update_record_metadata(path, summary=summary_text)
+            return summary_text
+        return full_transcript
     finally:
-        if is_temp and upload_path.is_file():
+        for tf in temp_files_to_clean:
             try:
-                upload_path.unlink(missing_ok=True)
+                if tf.is_file():
+                    tf.unlink(missing_ok=True)
             except Exception:
                 pass

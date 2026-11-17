@@ -25,10 +25,16 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 from recording_names import caller_from_title
-from recording_library import atomic_json, recovery_candidates, read_json, cleanup_old_recordings, cleanup_stale_temp_files
+from recording_library import (
+    atomic_json, recovery_candidates, read_json, cleanup_old_recordings,
+    cleanup_stale_temp_files, verify_gemini_api_key,
+)
 from library_window import LibraryWindow
 from ui_effects import ManagedToplevel, cancel_root_callbacks, MiniOverlay
-from desktop_support import SingleInstance, setup_logger, create_tray, set_autostart, autostart_enabled, update_tray_state, GlobalHotkeyListener, play_audio_cue
+from desktop_support import (
+    SingleInstance, setup_logger, create_tray, set_autostart, autostart_enabled,
+    update_tray_state, GlobalHotkeyListener, play_audio_cue, protect_secret, unprotect_secret,
+)
 import logging
 from app_paths import app_root, resolve_recording_folder, stored_recording_folder
 
@@ -67,11 +73,23 @@ def save_settings(data):
     atomic_json(CONFIG, data)
 
 
+AUTO_DEVICE_LABEL = '⚡ Mặc định của Windows (Tự động theo tai nghe/loa)'
+
+
 def device_name(dev):
     return f"{dev['name']}  [#{int(dev['index'])}]"
 
 
 def resolve_device(devices, selection, fallback_index=None):
+    selection = (selection or '').strip()
+    if selection == AUTO_DEVICE_LABEL:
+        if fallback_index is not None:
+            default_dev = next((d for d in devices if int(d['index']) == fallback_index), None)
+            if default_dev:
+                return int(default_dev['index'])
+        if devices:
+            return int(devices[0]['index'])
+        raise RuntimeError('Không tìm thấy thiết bị âm thanh hoạt động trên Windows.')
     selected_name = selection.rsplit('[#', 1)[0].strip()
     matches = [d for d in devices if d['name'].strip() == selected_name]
     if len(matches) == 1:
@@ -212,7 +230,11 @@ class Companion(ctk.CTk):
         self.floating_widget = bool(self.settings.get('floating_widget', True))
         self.denoise = bool(self.settings.get('denoise', True))
         self.enable_audio_cues = bool(self.settings.get('enable_audio_cues', True))
-        self.gemini_api_key = str(self.settings.get('gemini_api_key', '') or DEFAULT_GEMINI_KEY)
+        self.filter_short_calls = bool(self.settings.get('filter_short_calls', True))
+        self.last_saved_file = ''
+        raw_key = str(self.settings.get('gemini_api_key', '') or DEFAULT_GEMINI_KEY)
+        self.gemini_api_key = unprotect_secret(raw_key)
+        self.bind('<Control-b>', lambda _: self.bookmark_from_ui())
 
         self.hotkey_listener = None
         if self.enable_hotkey:
@@ -420,17 +442,63 @@ class Companion(ctk.CTk):
         self.persist()
         self.log('Thanh nổi Mini: ' + ('BẬT' if self.floating_widget else 'TẮT'))
 
+    def toggle_short_calls(self):
+        if hasattr(self, 'short_call_switch'):
+            self.filter_short_calls = bool(self.short_call_switch.get())
+        self.persist()
+        self.log('Lọc cuộc gọi ngắn (< 5s): ' + ('BẬT' if self.filter_short_calls else 'TẮT'))
+
     def save_gemini_key(self):
         key = self.gemini_key_entry.get().strip()
         self.gemini_api_key = key
         self.persist()
-        self.log('Đã lưu Gemini API Key.')
-        messagebox.showinfo('Trợ lý AI', 'Đã lưu Gemini API Key thành công!', parent=self)
+        if hasattr(self, 'gemini_status_label'):
+            self.gemini_status_label.configure(
+                text='✓ Đã lưu & mã hóa Gemini API Key (DPAPI).' if key else 'Chưa nhập Gemini API Key.',
+                text_color=GREEN if key else MUTED,
+            )
+        self.log('Đã lưu và mã hóa Gemini API Key.')
+        messagebox.showinfo('Trợ lý AI', 'Đã lưu Gemini API Key an toàn (mã hóa Windows DPAPI)!', parent=self)
+
+    def test_gemini_key(self):
+        key = self.gemini_key_entry.get().strip() or self.gemini_api_key
+        if not key:
+            messagebox.showinfo('Kiểm tra AI', 'Vui lòng dán Gemini API Key trước khi kiểm tra.', parent=self)
+            return
+        if hasattr(self, 'gemini_status_label'):
+            self.gemini_status_label.configure(text='⏳ Đang kiểm tra kết nối tới Google Gemini AI…', text_color=BLUE)
+
+        def _check():
+            try:
+                msg = verify_gemini_api_key(key)
+                def _ok():
+                    if getattr(self, '_destroyed', False):
+                        return
+                    self.gemini_api_key = key
+                    self.persist()
+                    if hasattr(self, 'gemini_status_label'):
+                        self.gemini_status_label.configure(text='✓ ' + msg, text_color=GREEN)
+                    self.log('Kiểm tra Gemini AI: ' + msg)
+                    messagebox.showinfo('Kết nối AI thành công', msg, parent=self)
+                self.events.put(('ui_call', _ok))
+            except Exception as ex:
+                err = str(ex)
+                def _fail():
+                    if getattr(self, '_destroyed', False):
+                        return
+                    if hasattr(self, 'gemini_status_label'):
+                        self.gemini_status_label.configure(text='✕ ' + err, text_color=RED)
+                    messagebox.showerror('Không kết nối được Gemini AI', err, parent=self)
+                self.events.put(('ui_call', _fail))
+
+        threading.Thread(target=_check, daemon=True).start()
 
     def clear_gemini_key(self):
         self.gemini_api_key = ''
         self.gemini_key_entry.delete(0, 'end')
         self.persist()
+        if hasattr(self, 'gemini_status_label'):
+            self.gemini_status_label.configure(text='Đã xóa Gemini API Key.', text_color=MUTED)
         self.log('Đã xóa Gemini API Key.')
         messagebox.showinfo('Trợ lý AI', 'Đã xóa API Key.', parent=self)
 
@@ -505,7 +573,8 @@ class Companion(ctk.CTk):
                 'floating_widget': getattr(self, 'floating_widget', True) is True,
                 'denoise': getattr(self, 'denoise', True) is True,
                 'enable_audio_cues': getattr(self, 'enable_audio_cues', True) is True,
-                'gemini_api_key': getattr(self, 'gemini_api_key', '')}
+                'filter_short_calls': getattr(self, 'filter_short_calls', True) is True,
+                'gemini_api_key': protect_secret(getattr(self, 'gemini_api_key', ''))}
         self.settings = data
         try:
             save_settings(data)
@@ -559,16 +628,14 @@ class Companion(ctk.CTk):
         try:
             mics, speakers, default_mic, default_speaker = scan_devices()
             self.mics, self.speakers = mics, speakers
-            mic_options = [device_name(d) for d in mics]
-            speaker_options = [device_name(d) for d in speakers]
+            mic_options = [AUTO_DEVICE_LABEL] + [device_name(d) for d in mics]
+            speaker_options = [AUTO_DEVICE_LABEL] + [device_name(d) for d in speakers]
             self.mic_combo.configure(values=mic_options)
             self.out_combo.configure(values=speaker_options)
             prefer_mic = self.settings.get('microphone')
             prefer_speaker = self.settings.get('speaker')
-            self.mic_combo.set(prefer_mic if prefer_mic in mic_options else
-                               next((device_name(d) for d in mics if d['index'] == default_mic), mic_options[0]))
-            self.out_combo.set(prefer_speaker if prefer_speaker in speaker_options else
-                               next((device_name(d) for d in speakers if d['index'] == default_speaker), speaker_options[0]))
+            self.mic_combo.set(prefer_mic if prefer_mic in mic_options else AUTO_DEVICE_LABEL)
+            self.out_combo.set(prefer_speaker if prefer_speaker in speaker_options else AUTO_DEVICE_LABEL)
             self.persist()
             self.log('Đã đọc danh sách thiết bị micro / tai nghe.')
         except Exception as ex:
@@ -697,18 +764,22 @@ class Companion(ctk.CTk):
             if self.library and self.library.winfo_exists():
                 self.library.stop_playback()
             microphones, speakers, def_mic, def_spk = scan_devices()
-            mic = resolve_device(microphones, self.mic_combo.get(), fallback_index=def_mic)
-            speaker = resolve_device(speakers, self.out_combo.get(), fallback_index=def_spk)
-            chosen_mic_name = self.mic_combo.get().rsplit('[#', 1)[0].strip()
+            mic_sel = self.mic_combo.get()
+            spk_sel = self.out_combo.get()
+            mic = resolve_device(microphones, mic_sel, fallback_index=def_mic)
+            speaker = resolve_device(speakers, spk_sel, fallback_index=def_spk)
             mic_dev = next((d for d in microphones if int(d['index']) == mic), None)
             mic_name = mic_dev['name'] if mic_dev else 'Microphone'
-            if chosen_mic_name and chosen_mic_name != mic_name:
-                self.log(f'Micro đã chọn không sẵn sàng; tự chuyển sang: {mic_name}')
-            chosen_spk_name = self.out_combo.get().rsplit('[#', 1)[0].strip()
+            if mic_sel != AUTO_DEVICE_LABEL:
+                chosen_mic_name = mic_sel.rsplit('[#', 1)[0].strip()
+                if chosen_mic_name and chosen_mic_name != mic_name:
+                    self.log(f'Micro đã chọn không sẵn sàng; tự chuyển sang: {mic_name}')
             spk_dev = next((d for d in speakers if int(d['index']) == speaker), None)
             spk_name = spk_dev['name'] if spk_dev else 'Speaker'
-            if chosen_spk_name and chosen_spk_name != spk_name:
-                self.log(f'Loa đã chọn không sẵn sàng; tự chuyển sang: {spk_name}')
+            if spk_sel != AUTO_DEVICE_LABEL:
+                chosen_spk_name = spk_sel.rsplit('[#', 1)[0].strip()
+                if chosen_spk_name and chosen_spk_name != spk_name:
+                    self.log(f'Loa đã chọn không sẵn sàng; tự chuyển sang: {spk_name}')
             testing = getattr(self, '_test_mode', False) is True
             self.recorder.session_details = {'devices': {
                 'microphone': mic_name,
@@ -718,9 +789,10 @@ class Companion(ctk.CTk):
             channel_mode = 'mixed' if testing else getattr(self, 'channel_mode', 'mixed')
             normalize = getattr(self, 'normalize', False)
             denoise = getattr(self, 'denoise', True)
+            filter_short = getattr(self, 'filter_short_calls', True)
             if not self.recorder.start(mic, speaker, folder, self.format_menu.get(), self.current_caller_name,
                                       channel_mode=channel_mode, normalize=normalize, denoise=denoise,
-                                      is_automatic=automatic, filter_short_calls=True):
+                                      is_automatic=automatic, filter_short_calls=filter_short):
                 self.current_call_key = None
                 return
             if getattr(self, 'enable_audio_cues', True):
@@ -765,12 +837,34 @@ class Companion(ctk.CTk):
             self.recorder.add_bookmark(sec, label)
             if getattr(self, 'enable_audio_cues', True):
                 play_audio_cue('mark')
-            self.log(f'Đã đánh dấu mốc lúc {int(sec//60):02d}:{int(sec%60):02d}')
+            stamp = f'{int(sec//60):02d}:{int(sec%60):02d}'
+            self.log(f'Đã đánh dấu mốc lúc {stamp}')
+            if hasattr(self, 'bookmark_btn'):
+                try:
+                    self.bookmark_btn.configure(text=f'✓ Mốc {stamp}')
+                    self.after(1200, lambda: self.bookmark_btn.configure(text='🚩 Đánh dấu mốc') if not getattr(self, '_destroyed', False) else None)
+                except Exception:
+                    pass
+
+    def bookmark_from_ui(self):
+        if self.recorder.state == 'recording':
+            self.add_live_bookmark()
+
+    def play_last_saved(self):
+        target = getattr(self, 'last_saved_file', '')
+        if not target or not Path(target).is_file():
+            self.open_library()
+            return
+        self.open_library()
+        if self.library and self.library.winfo_exists():
+            self.library.select_path(target, autoplay=True)
 
     def stop_recording(self):
         if self.recorder.stop():
             self.current_call_key = None
             self.stop_btn.configure(state='disabled')
+            if hasattr(self, 'bookmark_btn'):
+                self.bookmark_btn.configure(state='disabled')
             self.recording_state.configure(text='● ĐANG LƯU', text_color=GOLD)
             self.log('Đang ghép và lưu bản ghi âm thanh...')
 
@@ -784,6 +878,8 @@ class Companion(ctk.CTk):
         self.test_btn.configure(state='normal')
         self.record_btn.configure(state='normal')
         self.stop_btn.configure(state='disabled')
+        if hasattr(self, 'bookmark_btn'):
+            self.bookmark_btn.configure(state='disabled', text='🚩 Đánh dấu mốc')
         self.mic_combo.configure(state='normal')
         self.out_combo.configure(state='normal')
         self.format_menu.configure(state='normal')
@@ -808,6 +904,13 @@ class Companion(ctk.CTk):
                         play_audio_cue('stop')
                     self._tray_error = bool(read_json(Path(message).with_suffix(Path(message).suffix + '.json')).get('warnings'))
                     self._restore_controls()
+                    if getattr(self, '_test_mode', False) is not True:
+                        self.last_saved_file = str(message)
+                        if hasattr(self, 'listen_last_btn'):
+                            try:
+                                self.listen_last_btn.configure(state='normal')
+                            except Exception:
+                                pass
                     self.current_file_label.configure(text='Đã lưu: ' + Path(message).name)
                     self.log('Đã lưu thành công: ' + Path(message).name)
                     self._notify('Đã lưu: ' + Path(message).name)
@@ -858,16 +961,33 @@ class Companion(ctk.CTk):
                     self.stop_btn.configure(state='disabled')
                     self.recording_state.configure(text='● CHỜ THIẾT BỊ', text_color=GOLD)
                     self.log(message)
+                elif kind == 'ui_call':
+                    if callable(message):
+                        message()
                 elif kind == 'info':
                     self.log(message)
                 elif kind == 'ready':
                     if self.recorder.state == 'recording':
                         self.recording_state.configure(text='● ĐANG THU THỬ' if getattr(self, '_test_mode', False) is True else '● ĐANG GHI', text_color=RED)
+                        if hasattr(self, 'bookmark_btn') and getattr(self, '_test_mode', False) is not True:
+                            try:
+                                self.bookmark_btn.configure(state='normal')
+                            except Exception:
+                                pass
                         self.log(message)
                         if getattr(self, '_test_mode', False) is True:
                             self._test_deadline = time.monotonic() + 8
                 elif kind == 'show':
                     self.show_window()
+                elif kind == 'library':
+                    self.show_window()
+                    self.open_library()
+                elif kind == 'start_manual':
+                    if self.recorder.state == 'idle':
+                        self.show_window()
+                        self.manual_confirm()
+                elif kind == 'bookmark':
+                    self.add_live_bookmark()
                 elif kind == 'stop':
                     self.stop_recording()
                 elif kind == 'hotkey':
