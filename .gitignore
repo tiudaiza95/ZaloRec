@@ -15,7 +15,18 @@ zcc_temp_*/
 .env
 .env.*
 
-Data/
-Recordings/
-Backups/
-Releases/
+/Data/
+/Recordings/
+/Backups/
+/Releases/
+
+# Android build artifacts & local secrets
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/keystore.properties
+*.apk
+*.aab
+*.jks
+*.keystore

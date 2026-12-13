@@ -1,0 +1,241 @@
+package com.zalorec.android.audio
+
+import android.content.Context
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.media.MediaMetadataRetriever
+import android.media.MediaRecorder
+import android.os.Build
+import com.zalorec.android.model.AudioSourcePref
+import java.io.File
+import kotlin.math.log10
+
+data class CaptureResult(
+    val file: File,
+    val durationSec: Double,
+    val audioSourceLabel: String,
+    val hadNonZeroAudio: Boolean
+)
+
+/**
+ * Reliable Android MediaRecorder AAC (.m4a) engine with multi-source fallback
+ * and safe Auto-Speakerphone management for non-rooted 2-way VoIP capture.
+ */
+class AudioCaptureEngine(private val context: Context) {
+
+    private var recorder: MediaRecorder? = null
+    private var outputFile: File? = null
+    private var startElapsedMs: Long = 0L
+    private var activeSourceLabel: String = ""
+
+    private var speakerToggledByUs: Boolean = false
+    private var previousSpeakerState: Boolean = false
+    private var nonZeroFramesSeen: Boolean = false
+
+    val isRunning: Boolean
+        get() = recorder != null
+
+    fun start(
+        targetFile: File,
+        sourcePref: AudioSourcePref,
+        autoSpeakerphone: Boolean
+    ): Result<String> {
+        stopSilently()
+
+        targetFile.parentFile?.mkdirs()
+        nonZeroFramesSeen = false
+
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val headsetConnected = isHeadsetOrBluetoothConnected(audioManager)
+        val shouldEnableSpeaker = autoSpeakerphone && !headsetConnected
+
+        if (shouldEnableSpeaker) {
+            enableSpeakerphoneSafely(audioManager)
+        }
+
+        val candidates = buildSourcePriority(sourcePref, shouldEnableSpeaker)
+        var lastError: Exception? = null
+
+        for ((sourceCode, label) in candidates) {
+            val mr = createMediaRecorder()
+            try {
+                if (targetFile.exists()) targetFile.delete()
+                mr.setAudioSource(sourceCode)
+                mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                mr.setAudioSamplingRate(44_100)
+                mr.setAudioEncodingBitRate(128_000)
+                mr.setAudioChannels(1)
+                mr.setOutputFile(targetFile.absolutePath)
+                mr.prepare()
+                mr.start()
+
+                recorder = mr
+                outputFile = targetFile
+                startElapsedMs = android.os.SystemClock.elapsedRealtime()
+                activeSourceLabel = label
+                return Result.success(label)
+            } catch (e: Exception) {
+                lastError = e
+                runCatching { mr.reset() }
+                runCatching { mr.release() }
+            }
+        }
+
+        restoreSpeakerphoneSafely()
+        if (targetFile.exists()) targetFile.delete()
+        return Result.failure(lastError ?: IllegalStateException("Không thể khởi tạo micro để ghi âm."))
+    }
+
+    /**
+     * Reads normalized 0..100 audio meter level from MediaRecorder.getMaxAmplitude().
+     */
+    fun pollAmplitudePercent(): Int {
+        val mr = recorder ?: return 0
+        val amp = try {
+            mr.maxAmplitude
+        } catch (_: Exception) {
+            0
+        }
+        if (amp > 25) {
+            nonZeroFramesSeen = true
+        }
+        if (amp <= 0) return 0
+        // Logarithmic mapping from 1..32767 to 0..100 for comfortable human meter visuals
+        val db = 20.0 * log10(amp.toDouble().coerceAtLeast(1.0))
+        val norm = ((db - 20.0) / 70.0 * 100.0).toInt()
+        return norm.coerceIn(2, 100)
+    }
+
+    fun stop(): CaptureResult? {
+        val file = outputFile ?: return null
+        val elapsedSec = ((android.os.SystemClock.elapsedRealtime() - startElapsedMs) / 1000.0)
+            .coerceAtLeast(0.0)
+
+        val mr = recorder
+        recorder = null
+        outputFile = null
+
+        if (mr != null) {
+            runCatching { mr.stop() }
+            runCatching { mr.reset() }
+            runCatching { mr.release() }
+        }
+        restoreSpeakerphoneSafely()
+
+        if (!file.isFile || file.length() < 512L) {
+            runCatching { file.delete() }
+            return null
+        }
+
+        val probedSec = probeDurationSeconds(file)
+        val finalSec = if (probedSec > 0.2) probedSec else elapsedSec
+        return CaptureResult(
+            file = file,
+            durationSec = finalSec,
+            audioSourceLabel = activeSourceLabel,
+            hadNonZeroAudio = nonZeroFramesSeen
+        )
+    }
+
+    fun stopSilently() {
+        recorder?.let { mr ->
+            runCatching { mr.stop() }
+            runCatching { mr.reset() }
+            runCatching { mr.release() }
+        }
+        recorder = null
+        outputFile = null
+        restoreSpeakerphoneSafely()
+    }
+
+    private fun createMediaRecorder(): MediaRecorder {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MediaRecorder(context)
+        } else {
+            @Suppress("DEPRECATION")
+            MediaRecorder()
+        }
+    }
+
+    private fun buildSourcePriority(
+        pref: AudioSourcePref,
+        speakerEnabled: Boolean
+    ): List<Pair<Int, String>> {
+        val voiceRec = MediaRecorder.AudioSource.VOICE_RECOGNITION to "Nhận diện giọng nói"
+        val voiceComm = MediaRecorder.AudioSource.VOICE_COMMUNICATION to "Đàm thoại VoIP"
+        val mic = MediaRecorder.AudioSource.MIC to "Micro chuẩn"
+
+        return when (pref) {
+            AudioSourcePref.AUTO_OPTIMAL -> {
+                if (speakerEnabled) listOf(voiceRec, mic, voiceComm) else listOf(voiceRec, voiceComm, mic)
+            }
+            AudioSourcePref.VOICE_RECOGNITION -> listOf(voiceRec, mic, voiceComm)
+            AudioSourcePref.VOICE_COMMUNICATION -> listOf(voiceComm, voiceRec, mic)
+            AudioSourcePref.MIC -> listOf(mic, voiceRec, voiceComm)
+        }
+    }
+
+    private fun isHeadsetOrBluetoothConnected(audioManager: AudioManager): Boolean {
+        return try {
+            val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            outputs.any { dev ->
+                dev.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    dev.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    dev.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun enableSpeakerphoneSafely(audioManager: AudioManager) {
+        try {
+            previousSpeakerState = audioManager.isSpeakerphoneOn
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val speaker = audioManager.availableCommunicationDevices.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                }
+                if (speaker != null) {
+                    audioManager.setCommunicationDevice(speaker)
+                }
+            }
+            @Suppress("DEPRECATION")
+            audioManager.isSpeakerphoneOn = true
+            speakerToggledByUs = true
+        } catch (_: Exception) {
+            speakerToggledByUs = false
+        }
+    }
+
+    private fun restoreSpeakerphoneSafely() {
+        if (!speakerToggledByUs) return
+        speakerToggledByUs = false
+        try {
+            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                audioManager.clearCommunicationDevice()
+            }
+            @Suppress("DEPRECATION")
+            audioManager.isSpeakerphoneOn = previousSpeakerState
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun probeDurationSeconds(file: File): Double {
+        val mmr = MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(file.absolutePath)
+            val msStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+            (msStr?.toLongOrNull() ?: 0L) / 1000.0
+        } catch (_: Exception) {
+            0.0
+        } finally {
+            runCatching { mmr.release() }
+        }
+    }
+}

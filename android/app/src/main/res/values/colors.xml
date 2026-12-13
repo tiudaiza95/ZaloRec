@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand_blue">#0068FF</color>
+    <color name="brand_blue_dark">#0052CC</color>
+    <color name="brand_blue_soft">#E8F1FF</color>
+
+    <color name="bg_page">#F3F6FA</color>
+    <color name="bg_card">#FFFFFF</color>
+    <color name="border_card">#DCE4EF</color>
+
+    <color name="text_primary">#111827</color>
+    <color name="text_secondary">#374151</color>
+    <color name="text_muted">#6B7280</color>
+
+    <color name="status_ready_bg">#DCFCE7</color>
+    <color name="status_ready_fg">#166534</color>
+    <color name="status_warn_bg">#FEF3C7</color>
+    <color name="status_warn_fg">#92400E</color>
+
+    <color name="status_rec_red">#DC2626</color>
+    <color name="status_rec_red_dark">#B91C1C</color>
+    <color name="status_rec_soft">#FEE2E2</color>
+
+    <color name="share_green">#059669</color>
+    <color name="share_green_soft">#ECFDF5</color>
+
+    <color name="star_gold">#D97706</color>
+    <color name="star_gold_soft">#FEF3C7</color>
+
+    <color name="video_badge_bg">#EDE9FE</color>
+    <color name="video_badge_fg">#5B21B6</color>
+
+    <color name="ai_badge_bg">#DBEAFE</color>
+    <color name="ai_badge_fg">#1D4ED8</color>
+</resources>
