@@ -85,12 +85,12 @@ class ManagedToplevel(ctk.CTkToplevel):
 
 class MiniOverlay(ManagedToplevel):
     """Floating draggable mini pill with timer, stop button and expand button."""
-    def __init__(self, parent, on_stop, on_expand, on_bookmark=None):
+    def __init__(self, parent, on_stop, on_expand, on_bookmark=None, call_type='voice'):
         super().__init__(parent)
         self.overrideredirect(True)
         self.attributes('-topmost', True)
         self.configure(fg_color=('#1C1C1E', '#1C1C1E'))
-        self.geometry('325x52+120+120' if on_bookmark else '260x52+120+120')
+        self.geometry('335x52+120+120' if on_bookmark else '270x52+120+120')
         self.on_bookmark = on_bookmark
         self._drag_data = {'x': 0, 'y': 0}
 
@@ -100,10 +100,11 @@ class MiniOverlay(ManagedToplevel):
         container.bind('<Button-1>', self._start_drag)
         container.bind('<B1-Motion>', self._on_drag)
 
-        self.dot = ctk.CTkLabel(container, text='●', text_color='#FF453A', font=('Segoe UI', 16, 'bold'), width=24)
+        self.dot = ctk.CTkLabel(container, text='●', text_color='#FF453A', font=('Segoe UI', 15, 'bold'), width=26)
         self.dot.pack(side='left', padx=(10, 2))
         self.dot.bind('<Button-1>', self._start_drag)
         self.dot.bind('<B1-Motion>', self._on_drag)
+        self.set_call_type(call_type)
 
         self.timer = ctk.CTkLabel(container, text='00:00:00', text_color='#FFFFFF', font=('Consolas', 15, 'bold'))
         self.timer.pack(side='left', padx=4)
@@ -144,6 +145,16 @@ class MiniOverlay(ManagedToplevel):
         x = max(0, min(screen_w - 60, x))
         y = max(0, min(screen_h - 40, y))
         self.geometry(f"+{x}+{y}")
+
+    def set_call_type(self, call_type: str):
+        if not self.winfo_exists():
+            return
+        if call_type == 'group_video':
+            self.dot.configure(text='👥', text_color='#0A84FF')
+        elif call_type == 'video':
+            self.dot.configure(text='📹', text_color='#0A84FF')
+        else:
+            self.dot.configure(text='●', text_color='#FF453A')
 
     def update_time(self, time_str):
         if self.winfo_exists():

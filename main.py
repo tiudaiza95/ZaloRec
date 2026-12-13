@@ -40,8 +40,9 @@ from app_paths import app_root, resolve_recording_folder, stored_recording_folde
 
 from audio_engine import AudioSession, scan_devices, find_ffmpeg
 from zalo_detector import (
-    ZaloCallDetector, describe_windows, find_zalo_launcher,
-    windows_for_pids, zalo_processes, looks_like_call_title, is_call_process_window, plain,
+    ZaloCallDetector, MediaActivity, MEDIA_SESSION_KEY, describe_windows,
+    find_zalo_launcher, windows_for_pids, zalo_processes, zalo_media_activity,
+    looks_like_call_title, is_call_process_window, classify_call_type, plain,
 )
 
 APP = 'ZaloRec'
@@ -102,7 +103,7 @@ def resolve_device(devices, selection, fallback_index=None):
 
 
 class ConfirmPopup(ManagedToplevel):
-    def __init__(self, parent, reason, on_accept, on_decline, caller_name=''):
+    def __init__(self, parent, reason, on_accept, on_decline, caller_name='', call_type='voice'):
         super().__init__(parent)
         self.title('Xác nhận ghi âm cuộc gọi')
         self.geometry('460x430')
@@ -118,10 +119,13 @@ class ConfirmPopup(ManagedToplevel):
         self.after(50, self._front)
         body = ctk.CTkFrame(self, fg_color=SURFACE, corner_radius=22)
         body.pack(fill='both', expand=True, padx=14, pady=14)
-        self._icon = ctk.CTkLabel(body, text='☎', width=68, height=68, corner_radius=34,
+        icon_glyph = '👥' if call_type == 'group_video' else ('📹' if call_type == 'video' else '☎')
+        heading = ('Ghi âm cuộc gọi Video nhóm?' if call_type == 'group_video'
+                   else ('Ghi âm cuộc gọi Video Zalo?' if call_type == 'video' else 'Ghi âm cuộc gọi Zalo?'))
+        self._icon = ctk.CTkLabel(body, text=icon_glyph, width=68, height=68, corner_radius=34,
                                    fg_color=SURFACE_2, text_color=BLUE, font=('Segoe UI Symbol', 31))
         self._icon.pack(pady=(20, 9))
-        ctk.CTkLabel(body, text='Ghi âm cuộc gọi Zalo?', font=('Segoe UI', 21, 'bold'),
+        ctk.CTkLabel(body, text=heading, font=('Segoe UI', 21, 'bold'),
                      text_color=TEXT).pack()
         ctk.CTkLabel(body, text=reason, text_color=MUTED, font=('Segoe UI', 12),
                      wraplength=375).pack(pady=(4, 5))
@@ -207,11 +211,16 @@ class Companion(ctk.CTk):
         self.recorder = AudioSession(self.events)
         self.detector = ZaloCallDetector()
         self.detector.allow_new_windows = bool(self.settings.get('detect_new_windows', True))
+        self.detect_media_activity = bool(self.settings.get('detect_media_activity', True))
+        self.detector.allow_media_fallback = self.detect_media_activity
+        self.auto_reconnect = bool(self.settings.get('auto_reconnect', True))
         self.last_processes = {}
         self.last_windows = []
+        self.last_media = MediaActivity()
         self.pending_popup: ConfirmPopup | None = None
         self.current_call_key: int | None = None
         self.current_caller_name = ''
+        self.current_call_type = 'voice'
         self.active_call_keys: set[int] = set()
         self.lost_call_since = None
         self.last_status_running = None
@@ -317,14 +326,18 @@ class Companion(ctk.CTk):
     def _handle_signal(self, signal):
         if self.recorder.state != 'idle' or signal.key not in self.active_call_keys:
             return
+        ctype = getattr(signal, 'call_type', 'voice')
+        self.current_call_type = ctype
         if self.auto_record:
             self.current_call_key = signal.key
             self.current_caller_name = next((caller_from_title(w.title, is_call_process_window(w)) for w in self.last_windows if w.hwnd == signal.key), '')
             self.lost_call_since = None
             self.log('Tự ghi: ' + signal.reason)
             self._start_recording(automatic=True)
-        else:
+        elif ctype == 'voice':
             self._show_decision(signal.key, signal.reason)
+        else:
+            self._show_decision(signal.key, signal.reason, call_type=ctype)
 
     def toggle_autostart(self):
         try:
@@ -564,6 +577,8 @@ class Companion(ctk.CTk):
                 'microphone': self.mic_combo.get(),
                 'speaker': self.out_combo.get(),
                 'detect_new_windows': bool(self.detector.allow_new_windows),
+                'detect_media_activity': getattr(self, 'detect_media_activity', True) is True,
+                'auto_reconnect': getattr(self, 'auto_reconnect', True) is True,
                 'auto_record': self.auto_record,
                 'channel_mode': getattr(self, 'channel_mode', 'mixed'),
                 'normalize': getattr(self, 'normalize', False) is True,
@@ -586,6 +601,19 @@ class Companion(ctk.CTk):
         self.persist()
         self.log('Nhận diện tiến trình gọi chuyên biệt: ' + ('BẬT' if self.detector.allow_new_windows else 'TẮT'))
 
+    def toggle_media_detect(self):
+        if hasattr(self, 'media_detect_switch'):
+            self.detect_media_activity = bool(self.media_detect_switch.get())
+            self.detector.allow_media_fallback = self.detect_media_activity
+        self.persist()
+        self.log('Nhận diện Camera & Micro Zalo: ' + ('BẬT' if self.detect_media_activity else 'TẮT'))
+
+    def toggle_auto_reconnect(self):
+        if hasattr(self, 'reconnect_switch'):
+            self.auto_reconnect = bool(self.reconnect_switch.get())
+        self.persist()
+        self.log('Tự động nối lại âm thanh khi đổi thiết bị: ' + ('BẬT' if self.auto_reconnect else 'TẮT'))
+
     def toggle_motion(self):
         self.reduce_motion = bool(self.motion_switch.get())
         self.persist()
@@ -607,6 +635,7 @@ class Companion(ctk.CTk):
         self._test_mode = True
         self._test_deadline = None
         self.current_call_key = None
+        self.current_call_type = 'voice'
         self.current_caller_name = 'Kiểm tra âm thanh'
         if not self._start_recording():
             self._test_mode = False
@@ -704,7 +733,8 @@ class Companion(ctk.CTk):
         try:
             processes = zalo_processes()
             windows = windows_for_pids(set(processes))
-            Path(path).write_text(describe_windows(windows, processes), encoding='utf-8')
+            media = zalo_media_activity(processes)
+            Path(path).write_text(describe_windows(windows, processes, media=media), encoding='utf-8')
             self.log('Đã lưu chẩn đoán cửa sổ Zalo.')
             messagebox.showinfo('Đã lưu',
                 'Đã lưu thông tin cửa sổ Zalo. Nếu bạn chia sẻ để nhờ hỗ trợ, hãy xem lại tên cửa sổ '
@@ -722,12 +752,13 @@ class Companion(ctk.CTk):
                 key = next(iter(self.active_call_keys))
         self._show_decision(key, 'Tự dừng theo cuộc gọi.' if key is not None else 'Ghi thủ công: bấm Dừng & lưu khi xong.')
 
-    def _show_decision(self, key, reason):
+    def _show_decision(self, key, reason, call_type=None):
         if self.pending_popup or self.recorder.state != 'idle':
             return
         if self.state() == 'withdrawn':
             self.show_window()
-        caller_name = next((caller_from_title(w.title, is_call_process_window(w)) for w in self.last_windows if w.hwnd == key), '')
+        eff_ctype = call_type or getattr(self, 'current_call_type', 'voice')
+        caller_name = next((caller_from_title(w.title, is_call_process_window(w, allow_pip=True)) for w in self.last_windows if w.hwnd == key), '')
         def accept(name=''):
             self.pending_popup = None
             if key is not None and key not in self.active_call_keys:
@@ -740,6 +771,7 @@ class Companion(ctk.CTk):
             else:
                 self.current_call_key = key
             self.current_caller_name = name
+            self.current_call_type = eff_ctype
             self.lost_call_since = None
             self._start_recording()
         def decline():
@@ -747,7 +779,7 @@ class Companion(ctk.CTk):
             if key is not None:
                 self.detector.dismiss(key)
             self.log('Bỏ qua ghi âm cuộc gọi (hoặc hết 30 giây).')
-        self.pending_popup = ConfirmPopup(self, reason, accept, decline, caller_name=caller_name)
+        self.pending_popup = ConfirmPopup(self, reason, accept, decline, caller_name=caller_name, call_type=eff_ctype)
         self.log('Hiện thông báo hỏi có ghi âm cuộc gọi không.')
 
     def _selected_index(self, devices, combo):
@@ -790,9 +822,12 @@ class Companion(ctk.CTk):
             normalize = getattr(self, 'normalize', False)
             denoise = getattr(self, 'denoise', True)
             filter_short = getattr(self, 'filter_short_calls', True)
+            call_type = 'voice' if testing else getattr(self, 'current_call_type', 'voice')
+            auto_reconn = getattr(self, 'auto_reconnect', True)
             if not self.recorder.start(mic, speaker, folder, self.format_menu.get(), self.current_caller_name,
                                       channel_mode=channel_mode, normalize=normalize, denoise=denoise,
-                                      is_automatic=automatic, filter_short_calls=filter_short):
+                                      is_automatic=automatic, filter_short_calls=filter_short,
+                                      call_type=call_type, auto_reconnect=auto_reconn):
                 self.current_call_key = None
                 return
             if getattr(self, 'enable_audio_cues', True):
@@ -803,7 +838,8 @@ class Companion(ctk.CTk):
                         self.mini_overlay.destroy()
                     self.mini_overlay = MiniOverlay(self, on_stop=self.stop_recording,
                                                     on_expand=self.show_window,
-                                                    on_bookmark=self.add_live_bookmark)
+                                                    on_bookmark=self.add_live_bookmark,
+                                                    call_type=call_type)
                 except Exception:
                     pass
             self._tray_error = False
@@ -968,7 +1004,15 @@ class Companion(ctk.CTk):
                     self.log(message)
                 elif kind == 'ready':
                     if self.recorder.state == 'recording':
-                        self.recording_state.configure(text='● ĐANG THU THỬ' if getattr(self, '_test_mode', False) is True else '● ĐANG GHI', text_color=RED)
+                        if getattr(self, '_test_mode', False) is True:
+                            rec_label = '● ĐANG THU THỬ'
+                        elif getattr(self, 'current_call_type', 'voice') == 'group_video':
+                            rec_label = '👥 ĐANG GHI HỌP VIDEO'
+                        elif getattr(self, 'current_call_type', 'voice') == 'video':
+                            rec_label = '📹 ĐANG GHI VIDEO CALL'
+                        else:
+                            rec_label = '● ĐANG GHI'
+                        self.recording_state.configure(text=rec_label, text_color=RED)
                         if hasattr(self, 'bookmark_btn') and getattr(self, '_test_mode', False) is not True:
                             try:
                                 self.bookmark_btn.configure(state='normal')
@@ -1014,39 +1058,67 @@ class Companion(ctk.CTk):
             running = bool(self.last_processes)
             self._set_connected(running)
             self.last_windows = windows_for_pids(set(self.last_processes)) if running else []
-            signals, active = self.detector.update(self.last_windows, running)
+            media = (zalo_media_activity(self.last_processes)
+                     if (running and getattr(self, 'detect_media_activity', True)) else None)
+            self.last_media = media or MediaActivity()
+            try:
+                signals, active = self.detector.update(self.last_windows, running, media=media)
+            except TypeError:
+                signals, active = self.detector.update(self.last_windows, running)
             self.active_call_keys = active
             if signals and getattr(self, '_test_mode', False) is True and self.recorder.state in ('starting', 'recording'):
                 self.log('Có cuộc gọi: dừng bài kiểm tra âm thanh để ưu tiên cuộc gọi.')
                 self.stop_recording()
             if self.recorder.state in ('starting', 'recording') and self.current_call_key is not None:
-                # A ringing window may be replaced by another HWND when answered.
-                # Only a stable, positively identified call window can take over.
+                # A ringing window may be replaced by another HWND when answered,
+                # or shrunk into Video PiP / minimized while Camera/Mic remains active.
                 ended = any(w.hwnd == self.current_call_key and any(t in plain(w.title)
                     for t in ('cuoc goi ket thuc', 'da ket thuc', 'ket thuc cuoc goi',
                               'call ended', 'call finished', 'missed call', 'khong bat may', 'khong tra loi'))
                     for w in self.last_windows)
                 candidates = [w for w in self.last_windows if w.hwnd in active and
-                    (looks_like_call_title(w.title) or is_call_process_window(w))]
+                    (looks_like_call_title(w.title) or is_call_process_window(w, allow_pip=(w.hwnd == self.current_call_key)))]
                 current = next((w for w in candidates if w.hwnd == self.current_call_key), None)
                 if current is None and not ended and len(candidates) == 1:
                     candidate = candidates[0]
-                    name = caller_from_title(candidate.title, is_call_process_window(candidate))
+                    name = caller_from_title(candidate.title, is_call_process_window(candidate, allow_pip=True))
                     old_name = self.current_caller_name
-                    if not old_name or not name or plain(old_name) == plain(name):
+                    if self.current_call_key == MEDIA_SESSION_KEY or not old_name or not name or plain(old_name) == plain(name):
                         current = candidate
                         self.current_call_key = candidate.hwnd
                         self.log('Đã chuyển sang cửa sổ cuộc gọi mới; tiếp tục cùng bản ghi.')
+                media_holds_call = bool(not ended and media and (
+                    media.cam_active or any(p.lower() in ('zalocall.exe', 'zavimeet.exe') for p in (*media.mic_apps, *media.cam_apps))
+                ))
                 if current is not None:
                     self.lost_call_since = None
-                    name = caller_from_title(current.title, is_call_process_window(current))
+                    name = caller_from_title(current.title, is_call_process_window(current, allow_pip=True))
                     if name and not self.current_caller_name:
                         self.recorder.set_caller_name(name)
                         self.current_caller_name = name
                         self.current_file_label.configure(text='Đang ghi: ' + self.recorder.recording_file.name)
+                    live_ctype = classify_call_type(current.title, current.process_name, media)
+                    if live_ctype in ('video', 'group_video') and getattr(self, 'current_call_type', 'voice') != live_ctype:
+                        self.current_call_type = live_ctype
+                        if hasattr(self.recorder, 'set_call_type'):
+                            self.recorder.set_call_type(live_ctype)
+                        if self.recorder.state == 'recording':
+                            self.recording_state.configure(
+                                text='👥 ĐANG GHI HỌP VIDEO' if live_ctype == 'group_video' else '📹 ĐANG GHI VIDEO CALL',
+                                text_color=RED,
+                            )
+                        if hasattr(self, 'mini_overlay') and self.mini_overlay and self.mini_overlay.winfo_exists():
+                            self.mini_overlay.set_call_type(live_ctype)
+                        self.log('Đã nhận diện cuộc gọi Video — tiếp tục ghi âm liền mạch.')
                     self.pending_signals.pop(current.hwnd, None)
                     signals = [s for s in signals if s.key != current.hwnd]
-                elif self.current_call_key not in active or ended:
+                elif self.current_call_key == MEDIA_SESSION_KEY and media_holds_call:
+                    self.lost_call_since = None
+                    if media and media.cam_active and getattr(self, 'current_call_type', 'voice') == 'voice':
+                        self.current_call_type = 'video'
+                        if hasattr(self.recorder, 'set_call_type'):
+                            self.recorder.set_call_type('video')
+                elif (self.current_call_key not in active and not (media_holds_call and not candidates)) or ended:
                     if self.lost_call_since is None:
                         self.lost_call_since = time.monotonic()
                     if ended or time.monotonic() - self.lost_call_since >= 5:

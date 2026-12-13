@@ -54,7 +54,7 @@ def build_ui(app):
     status.pack(side='left', padx=20, pady=14)
     app.connection_text = label(status, 'Đang kiểm tra Zalo…', 15, bold=True)
     app.connection_text.pack(anchor='w')
-    app.connection_hint = label(status, 'Theo dõi cuộc gọi kể cả khi chạy nền.', 11, MUTED)
+    app.connection_hint = label(status, 'Tự động nhận diện cuộc gọi Thoại & Video Zalo (kể cả PiP & chia sẻ màn hình).', 11, MUTED)
     app.connection_hint.pack(anchor='w')
     app.connection_chip = label(connection, 'ĐANG CHỜ', 11, BLUE, bold=True)
     app.connection_chip.pack(side='right', padx=20)
@@ -202,11 +202,29 @@ def build_ui(app):
 
     background = card(settings)
     label(background, 'Theo dõi & Tiện ích', 18, bold=True).pack(anchor='w', padx=20, pady=(16, 10))
-    app.detector_switch = ctk.CTkSwitch(background, text='Nhận diện cửa sổ gọi chuyên biệt',
+    app.detector_switch = ctk.CTkSwitch(background, text='Nhận diện cửa sổ gọi chuyên biệt (Thoại / Video / ZaviMeet)',
         command=app.toggle_new_windows, progress_color=BLUE, text_color=TEXT)
     app.detector_switch.pack(anchor='w', padx=20, pady=8)
     if app.detector.allow_new_windows:
         app.detector_switch.select()
+
+    app.media_detect_switch = ctk.CTkSwitch(
+        background, text='Nhận diện Camera & Micro Zalo (bắt trọn cuộc gọi Video, PiP & chia sẻ màn hình)',
+        command=lambda: app.toggle_media_detect() if hasattr(app, 'toggle_media_detect') else None,
+        progress_color=BLUE, text_color=TEXT,
+    )
+    app.media_detect_switch.pack(anchor='w', padx=20, pady=8)
+    if getattr(app, 'detect_media_activity', True):
+        app.media_detect_switch.select()
+
+    app.reconnect_switch = ctk.CTkSwitch(
+        background, text='Tự động nối lại âm thanh khi đổi tai nghe / Bluetooth giữa cuộc gọi',
+        command=lambda: app.toggle_auto_reconnect() if hasattr(app, 'toggle_auto_reconnect') else None,
+        progress_color=BLUE, text_color=TEXT,
+    )
+    app.reconnect_switch.pack(anchor='w', padx=20, pady=8)
+    if getattr(app, 'auto_reconnect', True):
+        app.reconnect_switch.select()
 
     app.short_call_switch = ctk.CTkSwitch(
         background, text='Tự động bỏ qua cuộc gọi nhỡ / quá ngắn (< 5 giây)',

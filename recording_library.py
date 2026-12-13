@@ -300,6 +300,17 @@ def matches_date(record, period, now=None):
     return True
 
 
+def call_type_label(call_type: str) -> str:
+    ctype = (call_type or '').strip().lower()
+    if ctype == 'video':
+        return '📹 Cuộc gọi Video'
+    if ctype == 'group_video':
+        return '👥 Họp Video nhóm'
+    if ctype == 'voice':
+        return '📞 Cuộc gọi thoại'
+    return '📞 Cuộc gọi Zalo'
+
+
 def session_description(path):
     data = read_json(Path(path).with_suffix(Path(path).suffix + '.json'))
     def stamp(value):
@@ -312,6 +323,8 @@ def session_description(path):
     lines = []
     if caller:
         lines.append(f"Người liên hệ: {caller}")
+    if data.get('call_type'):
+        lines.append(f"Loại cuộc gọi: {call_type_label(data.get('call_type'))}")
     lines.extend([
         f"Bắt đầu: {stamp(data.get('started_at'))}",
         f"Kết thúc: {stamp(data.get('ended_at'))}",
@@ -321,6 +334,8 @@ def session_description(path):
     ])
     for role, duration in (data.get('source_durations') or {}).items():
         lines.append(f"{'Micro' if role == 'microphone' else 'Loa'}: {duration:.1f} giây")
+    if data.get('reconnected'):
+        lines.append('Tự nối lại thiết bị: Có (đã chuyển đổi tai nghe/loa liền mạch giữa cuộc gọi)')
     if data.get('warnings'):
         lines.append('Lưu ý: ' + '; '.join(data['warnings']))
     lines.append('Đủ hai nguồn nghĩa là có dữ liệu ở cả hai luồng, không đảm bảo cả hai đều có tiếng nói.')
@@ -347,8 +362,10 @@ def update_record_metadata(path, **changes):
         return data
 
 
-def filter_records(records, query='', period='Tất cả ngày', starred=False, order='Mới nhất'):
+def filter_records(records, query='', period='Tất cả ngày', starred=False, order='Mới nhất', call_type='Tất cả'):
     query = search_key(query.strip())
+    ctype_filter = search_key(str(call_type or 'Tất cả'))
+
     def _matches_query(r):
         if not query:
             return True
@@ -358,13 +375,24 @@ def filter_records(records, query='', period='Tất cả ngày', starred=False, 
             str(meta.get('note', '')),
             str(meta.get('summary', '')),
             str(meta.get('transcription', '')),
-            str(meta.get('caller_name', ''))
+            str(meta.get('caller_name', '')),
+            call_type_label(meta.get('call_type', '')),
         ]
         for ts in meta.get('timestamps', []):
             search_targets.append(str(ts.get('label', '')))
         return query in search_key(' '.join(search_targets))
 
-    items = [r for r in records if _matches_query(r)
+    def _matches_call_type(r):
+        if not ctype_filter or 'tat ca' in ctype_filter:
+            return True
+        meta_ct = str((r.get('metadata') or {}).get('call_type', 'voice') or 'voice').lower()
+        if 'video' in ctype_filter:
+            return meta_ct in ('video', 'group_video')
+        if 'thoai' in ctype_filter:
+            return meta_ct == 'voice'
+        return True
+
+    items = [r for r in records if _matches_query(r) and _matches_call_type(r)
              and matches_date(r, period) and (not starred or r.get('metadata', {}).get('favorite') is True)]
     if order == 'Tên A–Z':
         return sorted(items, key=lambda r: search_key(r['name']))
@@ -408,12 +436,12 @@ def export_recordings_csv(records, destination):
             temporary = Path(stream.name)
             writer = csv.writer(stream)
             writer.writerow(['Tên bản ghi', 'Ngày ghi', 'Thời lượng (giây)', 'Dung lượng (byte)',
-                             'Trạng thái', 'Quan trọng', 'Ghi chú'])
+                             'Trạng thái', 'Quan trọng', 'Ghi chú', 'Loại cuộc gọi'])
             for record in records:
                 data = record.get('metadata', {})
                 writer.writerow([cell(record['name']), cell(record.get('date')), record.get('duration'),
                     record.get('size'), cell(record.get('status')), 'Có' if data.get('favorite') else '',
-                    cell(data.get('note'))])
+                    cell(data.get('note')), cell(call_type_label(data.get('call_type', '')))])
         temporary.replace(destination)
     finally:
         if temporary and temporary.exists():
@@ -661,6 +689,7 @@ def format_call_minutes(path, metadata=None):
             return str(iso_str or 'Không rõ')
 
     caller = metadata.get('caller_name') or metadata.get('name') or path.stem
+    ctype_str = call_type_label(metadata.get('call_type', ''))
     started = _fmt_time(metadata.get('started_at'))
     ended = _fmt_time(metadata.get('ended_at'))
     dur = metadata.get('duration')
@@ -671,6 +700,7 @@ def format_call_minutes(path, metadata=None):
         "              BIÊN BẢN TÓM TẮT CUỘC GỌI ZALO",
         "============================================================",
         f"👤 Người liên hệ: {caller}",
+        f"🎥 Loại cuộc gọi : {ctype_str}",
         f"📅 Thời gian gọi : {started}",
         f"⏱ Thời lượng    : {dur_str}",
         f"📁 Tệp ghi âm    : {path.name}",
@@ -722,6 +752,7 @@ def format_call_minutes_markdown(path, metadata=None) -> str:
             return str(iso_str or 'Không rõ')
 
     caller = metadata.get('caller_name') or metadata.get('name') or path.stem
+    ctype_str = call_type_label(metadata.get('call_type', ''))
     started = _fmt_time(metadata.get('started_at'))
     dur = metadata.get('duration')
     dur_str = f"{int(dur // 60):02d} phút {int(dur % 60):02d} giây" if isinstance(dur, (int, float)) else "Chưa xác định"
@@ -732,6 +763,7 @@ def format_call_minutes_markdown(path, metadata=None) -> str:
         "| Thông tin | Chi tiết |",
         "| :--- | :--- |",
         f"| **Người liên hệ** | {caller} |",
+        f"| **Loại cuộc gọi** | {ctype_str} |",
         f"| **Thời gian gọi** | {started} |",
         f"| **Thời lượng** | {dur_str} |",
         f"| **Tệp ghi âm** | `{path.name}` |",
@@ -771,6 +803,7 @@ def format_call_minutes_word_html(path, metadata=None) -> str:
         return html_lib.escape(str(val or '')).replace('\n', '<br>')
 
     caller = metadata.get('caller_name') or metadata.get('name') or path.stem
+    ctype_str = call_type_label(metadata.get('call_type', ''))
     started = _fmt_time(metadata.get('started_at'))
     dur = metadata.get('duration')
     dur_str = f"{int(dur // 60):02d} phút {int(dur % 60):02d} giây" if isinstance(dur, (int, float)) else "Chưa xác định"
@@ -809,6 +842,7 @@ def format_call_minutes_word_html(path, metadata=None) -> str:
   <p style='color:#636366;margin-top:0;'>Xuất từ phần mềm ZaloRec • Hỗ trợ bởi Google Gemini AI</p>
   <table style='border-collapse:collapse;width:100%;margin:12pt 0;border:1px solid #D1D1D6;'>
     <tr><td style='padding:6pt 10pt;background:#F2F2F7;width:150pt;'><b>Người liên hệ</b></td><td style='padding:6pt 10pt;'>{_esc(caller)}</td></tr>
+    <tr><td style='padding:6pt 10pt;background:#F2F2F7;'><b>Loại cuộc gọi</b></td><td style='padding:6pt 10pt;'>{_esc(ctype_str)}</td></tr>
     <tr><td style='padding:6pt 10pt;background:#F2F2F7;'><b>Thời gian gọi</b></td><td style='padding:6pt 10pt;'>{_esc(started)}</td></tr>
     <tr><td style='padding:6pt 10pt;background:#F2F2F7;'><b>Thời lượng</b></td><td style='padding:6pt 10pt;'>{_esc(dur_str)}</td></tr>
     <tr><td style='padding:6pt 10pt;background:#F2F2F7;'><b>Tệp ghi âm</b></td><td style='padding:6pt 10pt;'>{_esc(path.name)}</td></tr>
@@ -940,9 +974,14 @@ def transcribe_with_gemini(api_key, path, model='gemini-2.5-flash', task='transc
     meta = read_json(path.with_suffix(path.suffix + '.json'))
     caller = (meta.get('caller_name') or '').strip()
     channel_mode = meta.get('channel_mode', 'mixed')
+    call_type = (meta.get('call_type') or '').strip().lower()
     speaker_hint = ''
     if caller:
         speaker_hint += f' Người liên hệ trong cuộc gọi là "{caller}".'
+    if call_type == 'group_video':
+        speaker_hint += ' Đây là cuộc họp Video nhóm trên Zalo (có thể có nhiều người tham gia và chia sẻ màn hình); hãy phân biệt rõ các người nói (Người nói 1, Người nói 2... hoặc theo tên nếu nhắc tới) và tóm tắt quyết định chung.'
+    elif call_type == 'video':
+        speaker_hint += ' Đây là âm thanh thu từ cuộc gọi Video Zalo (có thể có thảo luận trực tiếp qua hình ảnh hoặc chia sẻ màn hình).'
     if channel_mode == 'split':
         speaker_hint += ' Kênh âm thanh Trái là giọng của Bạn (người dùng), kênh Phải là giọng của Đối tác/Khách.'
 

@@ -5,13 +5,15 @@ from datetime import datetime
 
 
 CALL_LABEL = (
-    r'(?:cuộc gọi(?: đến| đi| video| thoại| nhóm)?'
-    r'|đang gọi(?: video| thoại)?|gọi video|gọi thoại'
-    r'|incoming call|outgoing call|video call|voice call|group call|calling|zalo call)'
+    r'(?:cuộc gọi(?: video nhóm| đến| đi| video| thoại| nhóm)?'
+    r'|đang gọi(?: video| thoại)?|gọi video nhóm|gọi video|gọi thoại|gọi nhóm'
+    r'|zalo video|zalo meeting|chia sẻ màn hình|đang chia sẻ màn hình'
+    r'|incoming call|outgoing call|group video call|video call|voice call|group call'
+    r'|screen share|sharing screen|calling|zalo call)'
 )
 
 TRANSIENT_TITLES = (
-    r'(?:zalo|' + CALL_LABEL
+    r'(?:zalo|zavi|' + CALL_LABEL
     + r'|đang kết nối|đang đổ chuông|đang gọi|chờ phản hồi|đang chờ'
     + r'|cuộc gọi kết thúc|đã kết thúc|không trả lời|không bắt máy'
     + r'|ringing|connecting|calling|reconnecting|call ended|missed call)'
@@ -19,7 +21,8 @@ TRANSIENT_TITLES = (
 
 NON_CALL_UI_PLAIN = (
     r'(?<!\w)(?:tin nhan|cai dat|settings|photo viewer|image viewer|file picker'
-    r'|danh ba|lich su|chia se|trang ca nhan|thong tin|dang nhap|login)(?!\w)'
+    r'|danh ba|lich su|chia se tep|chia se anh|chia se tin nhan|chia se lien ket|chia se vi tri'
+    r'|trang ca nhan|thong tin|dang nhap|login)(?!\w)'
 )
 
 

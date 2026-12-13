@@ -314,12 +314,21 @@ class LibraryWindow(ManagedToplevel):
         self.bind('<Control-e>', lambda _: self.export_minutes_selected())
         self.bind('<Control-d>', lambda _: self.show_details())
 
+        top_filters = ctk.CTkFrame(self, fg_color='transparent')
+        top_filters.pack(fill='x', padx=18, pady=(0, 6))
         self.date_filter = ctk.CTkSegmentedButton(
-            self, values=['Tất cả ngày', 'Hôm nay', '7 ngày qua', '30 ngày qua'],
+            top_filters, values=['Tất cả ngày', 'Hôm nay', '7 ngày qua', '30 ngày qua'],
             command=lambda _: self.refresh(False), height=32,
         )
         self.date_filter.set('Tất cả ngày')
-        self.date_filter.pack(fill='x', padx=18, pady=(0, 6))
+        self.date_filter.pack(side='left', fill='x', expand=True, padx=(0, 8))
+
+        self.call_type_filter = ctk.CTkSegmentedButton(
+            top_filters, values=['Tất cả', '📹 Video', '📞 Thoại'],
+            command=lambda _: self.refresh(False), height=32,
+        )
+        self.call_type_filter.set('Tất cả')
+        self.call_type_filter.pack(side='right')
 
         filters = ctk.CTkFrame(self, fg_color='transparent')
         filters.pack(fill='x', padx=20, pady=(0, 2))
@@ -765,9 +774,10 @@ class LibraryWindow(ManagedToplevel):
     def current_filtered_records(self):
         query = self.search.get()
         period = self.date_filter.get()
+        call_type = self.call_type_filter.get() if hasattr(self, 'call_type_filter') else 'Tất cả'
         starred = bool(self.favorite_filter.get())
         order = self.sort_menu.get()
-        records = filter_records(self._cached_records, query, period, starred, order)
+        records = filter_records(self._cached_records, query, period, starred, order, call_type=call_type)
         start = self.range_start.get().strip()
         end = self.range_end.get().strip()
         if start or end:
@@ -851,11 +861,13 @@ class LibraryWindow(ManagedToplevel):
             dtext = _fmt_mmss(dur) if dur is not None else '--:--'
             meta = r.get('metadata') or {}
             star = '★ ' if meta.get('favorite') else ''
+            ctype = str(meta.get('call_type', '') or '').lower()
+            call_badge = '👥 ' if ctype == 'group_video' else ('📹 ' if ctype == 'video' else '')
             ai_badge = '🤖 ' if (meta.get('summary') or meta.get('transcription')) else ''
             mark_badge = '🚩 ' if meta.get('timestamps') else ''
             self.tree.insert(
                 '', 'end', iid=str(r['path']),
-                values=(star + ai_badge + mark_badge + r['name'], r['date'], dtext, r['status']),
+                values=(star + call_badge + ai_badge + mark_badge + r['name'], r['date'], dtext, r['status']),
             )
         if selected_id and self.tree.exists(str(selected_id)):
             self.tree.selection_set(str(selected_id))

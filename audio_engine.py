@@ -54,15 +54,16 @@ def write_status(path, data):
 
 def capture_process(role, dev_index, target, stop_signal):
     """One PortAudio runtime per process; native crashes cannot kill the UI."""
-    started, faults = {}, []
+    started, faults, segments = {}, [], []
     status = target.with_suffix('.json')
+    auto_reconnect = bool(read_json(target.parent / 'session.json').get('auto_reconnect', True))
     with target.with_suffix('.crash.log').open('w', encoding='utf-8') as crash_log:
         faulthandler.enable(file=crash_log)
         try:
             capture_track(role, dev_index, target, stop_signal, started, faults,
-                          threading.Lock(), status)
+                          threading.Lock(), status, auto_reconnect=auto_reconnect, segments_out=segments)
         finally:
-            write_status(status, {'started': started.get(role), 'faults': faults})
+            write_status(status, {'started': started.get(role), 'faults': faults, 'segments': segments})
             faulthandler.disable()
 
 
@@ -92,60 +93,139 @@ def scan_devices():
         pa.terminate()
 
 
-def capture_track(role, dev_index, target, stop_signal, started, faults, lock, status=None):
+def _open_capture_stream(pa, dev_index, dev):
+    """Open WASAPI stream with fallback matrix for Bluetooth HFP Mono / USB webcams."""
+    max_ch = min(2, int(dev['maxInputChannels']))
+    default_rate = int(dev['defaultSampleRate'])
+    if max_ch < 1 or default_rate < 1:
+        raise RuntimeError('Thiết bị âm thanh không hỗ trợ định dạng yêu cầu.')
+    candidates = []
+    for cand in ((max_ch, default_rate), (1, default_rate), (max_ch, OUTPUT_RATE), (1, 16000)):
+        if cand not in candidates and cand[0] >= 1 and cand[1] >= 8000:
+            candidates.append(cand)
+    last_err = None
+    for ch, rate in candidates:
+        try:
+            stream = pa.open(format=pyaudio.paInt16, channels=ch, rate=rate,
+                             input=True, input_device_index=dev_index, frames_per_buffer=CHUNK_FRAMES)
+            return stream, ch, rate
+        except Exception as ex:
+            last_err = ex
+    raise last_err
+
+
+def _resolve_live_device_index(pa, role, fallback_index):
+    try:
+        if role == 'speaker':
+            return int(pa.get_default_wasapi_loopback()['index'])
+        host = pa.get_host_api_info_by_type(pyaudio.paWASAPI)
+        idx = int(host['defaultInputDevice'])
+        if idx >= 0:
+            return idx
+    except Exception:
+        pass
+    return fallback_index
+
+
+def capture_track(role, dev_index, target, stop_signal, started, faults, lock, status=None,
+                  auto_reconnect=False, segments_out=None):
     pa = None
     stream = None
+    segments = segments_out if segments_out is not None else []
+    reconnect_count = 0
+    max_reconnects = 3
+    current_target = Path(target)
+    current_dev_index = dev_index
     try:
         pa = pyaudio.PyAudio()
-        dev = pa.get_device_info_by_index(dev_index)
-        channels = min(2, int(dev['maxInputChannels']))
-        sample_rate = int(dev['defaultSampleRate'])
-        if channels < 1 or sample_rate < 1:
-            raise RuntimeError('Thiết bị âm thanh không hỗ trợ định dạng yêu cầu.')
-        with target.open('wb', buffering=0) as raw, wave.open(raw, 'wb') as f:
-            f.setnchannels(channels)
-            f.setsampwidth(2)
-            f.setframerate(sample_rate)
-            f.writeframes(b'')
-            stream = pa.open(format=pyaudio.paInt16, channels=channels, rate=sample_rate,
-                             input=True, input_device_index=dev_index, frames_per_buffer=CHUNK_FRAMES)
-            with lock:
-                started[role] = time.perf_counter()
-            if status is not None:
-                write_status(status, {'started': started[role], 'faults': []})
-            frames_written = 0
-            last_report = time.monotonic()
-            peak = 0.0
-            while not stop_signal.is_set():
-                available = stream.get_read_available()
-                if available > 0:
-                    data = stream.read(min(CHUNK_FRAMES, available), exception_on_overflow=False)
-                    f.writeframes(data)
-                    frames_written += len(data) // (channels * 2)
-                    even_len = len(data) - (len(data) % 2)
-                    if even_len > 0:
-                        samples = array('h', data[:even_len])
-                        lo, hi = min(samples), max(samples)
-                        peak = max(peak, max(-lo, hi) / 32768.0)
-                else:
-                    # WASAPI loopback supplies no packets when the endpoint is silent.
-                    # Never wait in a blocking read for packets that may never arrive.
-                    if role == 'speaker':
-                        elapsed_frames = int((time.perf_counter() - started[role]) * sample_rate)
-                        missing = elapsed_frames - frames_written - int(sample_rate * 0.1)
-                        if missing > 0:
-                            count = min(missing, CHUNK_FRAMES)
-                            f.writeframes(b'\0' * (count * channels * 2))
-                            frames_written += count
-                    stop_signal.wait(0.01)
-                now = time.monotonic()
-                if status is not None and now - last_report >= 0.2:
+        dev = pa.get_device_info_by_index(current_dev_index)
+        stream, channels, sample_rate = _open_capture_stream(pa, current_dev_index, dev)
+        seg_started = time.perf_counter()
+        with lock:
+            started[role] = seg_started
+        segments.append({'file': current_target.name, 'started': seg_started})
+        if status is not None:
+            write_status(status, {'started': started[role], 'faults': [], 'segments': segments, 'reconnected': reconnect_count})
+
+        while not stop_signal.is_set():
+            reconnecting = False
+            with current_target.open('wb', buffering=0) as raw, wave.open(raw, 'wb') as f:
+                f.setnchannels(channels)
+                f.setsampwidth(2)
+                f.setframerate(sample_rate)
+                f.writeframes(b'')
+                frames_written = 0
+                last_report = time.monotonic()
+                peak = 0.0
+                while not stop_signal.is_set():
                     try:
-                        write_status(status, {'started': started[role], 'faults': [],
-                                             'level': peak, 'updated': now})
-                    except OSError:
-                        pass  # A brief status-file conflict must not interrupt recording.
-                    last_report, peak = now, 0.0
+                        available = stream.get_read_available()
+                        if available > 0:
+                            data = stream.read(min(CHUNK_FRAMES, available), exception_on_overflow=False)
+                            f.writeframes(data)
+                            frames_written += len(data) // (channels * 2)
+                            even_len = len(data) - (len(data) % 2)
+                            if even_len > 0:
+                                samples = array('h', data[:even_len])
+                                lo, hi = min(samples), max(samples)
+                                peak = max(peak, max(-lo, hi) / 32768.0)
+                        else:
+                            # WASAPI loopback supplies no packets when the endpoint is silent.
+                            # Never wait in a blocking read for packets that may never arrive.
+                            if role == 'speaker':
+                                elapsed_frames = int((time.perf_counter() - seg_started) * sample_rate)
+                                missing = elapsed_frames - frames_written - int(sample_rate * 0.1)
+                                if missing > 0:
+                                    count = min(missing, CHUNK_FRAMES)
+                                    f.writeframes(b'\0' * (count * channels * 2))
+                                    frames_written += count
+                            stop_signal.wait(0.01)
+                    except (OSError, IOError, RuntimeError):
+                        if not auto_reconnect or reconnect_count >= max_reconnects or stop_signal.is_set():
+                            raise
+                        reconnecting = True
+                        break
+                    now = time.monotonic()
+                    if status is not None and now - last_report >= 0.2:
+                        try:
+                            write_status(status, {'started': started[role], 'faults': [],
+                                                 'level': peak, 'updated': now,
+                                                 'segments': segments, 'reconnected': reconnect_count})
+                        except OSError:
+                            pass  # A brief status-file conflict must not interrupt recording.
+                        last_report, peak = now, 0.0
+            if not reconnecting:
+                break
+            reconnect_count += 1
+            if stream is not None:
+                try:
+                    stream.stop_stream()
+                    stream.close()
+                except Exception:
+                    pass
+                stream = None
+            if pa is not None:
+                try:
+                    pa.terminate()
+                except Exception:
+                    pass
+                pa = None
+            stop_signal.wait(0.35)
+            if stop_signal.is_set():
+                break
+            pa = pyaudio.PyAudio()
+            current_dev_index = _resolve_live_device_index(pa, role, current_dev_index)
+            dev = pa.get_device_info_by_index(current_dev_index)
+            stream, channels, sample_rate = _open_capture_stream(pa, current_dev_index, dev)
+            current_target = Path(target).with_name(f'{role}_seg{reconnect_count}.wav')
+            seg_started = time.perf_counter()
+            segments.append({'file': current_target.name, 'started': seg_started})
+            if status is not None:
+                try:
+                    write_status(status, {'started': started[role], 'faults': [],
+                                         'segments': segments, 'reconnected': reconnect_count})
+                except OSError:
+                    pass
     except Exception as ex:
         with lock:
             faults.append(f'{role}: {ex}')
@@ -158,7 +238,10 @@ def capture_track(role, dev_index, target, stop_signal, started, faults, lock, s
             except Exception:
                 pass
         if pa is not None:
-            pa.terminate()
+            try:
+                pa.terminate()
+            except Exception:
+                pass
 
 
 def compute_wav_peaks(wav_paths, bars=72) -> list[float]:
@@ -196,32 +279,64 @@ def compute_wav_peaks(wav_paths, bars=72) -> list[float]:
     return [round(max(0.08, min(1.0, (v / top) ** 0.7)), 3) for v in combined]
 
 
-def encode_audio(speaker_file, microphone_file, started, destination, kind, channel_mode='mixed', normalize=False, denoise=False):
+def encode_audio(speaker_file, microphone_file, started, destination, kind, channel_mode='mixed', normalize=False, denoise=False, extra_segments=None):
     ffmpeg = find_ffmpeg()
     if not ffmpeg:
         raise RuntimeError('Không tìm thấy FFmpeg. Chạy: winget install -e --id Gyan.FFmpeg, rồi mở lại ứng dụng.')
-    tracks = [(role, path) for role, path in (('speaker', speaker_file), ('microphone', microphone_file))
-              if track_duration(path) > 0]
-    if not tracks:
+    role_segments = []
+    for role, primary in (('speaker', speaker_file), ('microphone', microphone_file)):
+        segs = []
+        if track_duration(primary) > 0:
+            segs.append((Path(primary), started.get(role, 0)))
+        if extra_segments and role in extra_segments:
+            for seg_path, seg_start in extra_segments[role]:
+                if track_duration(seg_path) > 0:
+                    segs.append((Path(seg_path), seg_start))
+        if segs:
+            role_segments.append((role, segs))
+    if not role_segments:
         raise RuntimeError('Không có nguồn âm thanh hợp lệ để lưu.')
-    if any(not isinstance(started.get(role), (int, float)) or started.get(role, 0) <= 0 for role, _ in tracks):
-        started = {role: 0 for role, _ in tracks}
-    origin = min((started.get(role, 0) for role, _ in tracks), default=0)
+    all_starts = [st for _, segs in role_segments for _, st in segs]
+    if any(not isinstance(st, (int, float)) or st <= 0 for st in all_starts):
+        role_segments = [(r, [(p, 0) for p, _ in segs]) for r, segs in role_segments]
+        origin = 0
+    else:
+        origin = min(all_starts)
     cmd = [ffmpeg, '-hide_banner', '-loglevel', 'error', '-nostdin', '-n']
     graph = []
+    tracks = [(role, segs[0][0]) for role, segs in role_segments]
     track_roles = [role for role, _ in tracks]
-    for index, (role, path) in enumerate(tracks):
-        cmd += ['-i', str(path)]
-        delay = max(0, round(1000 * (started.get(role, origin) - origin)))
-        per_track = [f'aresample={OUTPUT_RATE}', f'adelay={delay}:all=1']
+    input_idx = 0
+    for role_idx, (role, segs) in enumerate(role_segments):
+        dsp = []
         if denoise:
             if role == 'microphone':
-                per_track.extend(['highpass=f=70', 'afftdn=nf=-25'])
+                dsp.extend(['highpass=f=70', 'afftdn=nf=-25'])
             else:
-                per_track.append('afftdn=nf=-22')
+                dsp.append('afftdn=nf=-22')
         if normalize:
-            per_track.append('dynaudnorm=f=150:g=15:m=8:s=12:c=0')
-        graph.append(f'[{index}:a]' + ','.join(per_track) + f'[a{index}]')
+            dsp.append('dynaudnorm=f=150:g=15:m=8:s=12:c=0')
+
+        if len(segs) == 1:
+            seg_path, seg_st = segs[0]
+            cmd += ['-i', str(seg_path)]
+            delay = max(0, round(1000 * (seg_st - origin)))
+            chain = [f'aresample={OUTPUT_RATE}', f'adelay={delay}:all=1'] + dsp
+            graph.append(f'[{input_idx}:a]' + ','.join(chain) + f'[a{role_idx}]')
+            input_idx += 1
+        else:
+            seg_labels = []
+            for k, (seg_path, seg_st) in enumerate(segs):
+                cmd += ['-i', str(seg_path)]
+                delay = max(0, round(1000 * (seg_st - origin)))
+                lbl = f'sr{role_idx}_{k}'
+                graph.append(f'[{input_idx}:a]aresample={OUTPUT_RATE},adelay={delay}:all=1[{lbl}]')
+                seg_labels.append(f'[{lbl}]')
+                input_idx += 1
+            comb = ''.join(seg_labels) + f'amix=inputs={len(segs)}:duration=longest:dropout_transition=0:normalize=0'
+            if dsp:
+                comb += ',' + ','.join(dsp)
+            graph.append(comb + f'[a{role_idx}]')
     if len(tracks) == 2 and channel_mode == 'split':
         mic_idx = track_roles.index('microphone')
         spk_idx = track_roles.index('speaker')
@@ -282,10 +397,15 @@ class AudioSession:
         self._is_automatic = False
         self._filter_short_calls = True
         self._caller_name = ''
+        self._call_type = 'voice'
+        self._auto_reconnect = True
+        self._segments: dict[str, list[dict]] = {}
+        self._reported_reconnects: dict[str, int] = {}
 
     def start(self, microphone: int, speaker: int, folder: Path, file_kind: str, caller_name: str = '',
               channel_mode: str = 'mixed', normalize: bool = False, denoise: bool = False,
-              is_automatic: bool = False, filter_short_calls: bool = True):
+              is_automatic: bool = False, filter_short_calls: bool = True,
+              call_type: str = 'voice', auto_reconnect: bool = True):
         if self.state != 'idle':
             return False
         if pyaudio is None:
@@ -312,6 +432,10 @@ class AudioSession:
         self._is_automatic = bool(is_automatic)
         self._filter_short_calls = bool(filter_short_calls)
         self._caller_name = (caller_name or '').strip()
+        self._call_type = call_type if call_type in ('voice', 'video', 'group_video') else 'voice'
+        self._auto_reconnect = bool(auto_reconnect)
+        self._segments = {}
+        self._reported_reconnects = {}
         self._session_date = datetime.now()
         self._ended_at = None
         filename = recording_stem(caller_name, self._session_date)
@@ -323,7 +447,8 @@ class AudioSession:
         self.recording_file = dest
         atomic_json(temp / 'session.json', {'pid': os.getpid(), 'process_created': psutil.Process().create_time(),
                     'active': True, 'destination': str(dest), 'format': file_kind,
-                    'caller_name': self._caller_name,
+                    'caller_name': self._caller_name, 'call_type': self._call_type,
+                    'auto_reconnect': self._auto_reconnect,
                     'created': self._session_date.isoformat(),
                     'session_details': dict(self.session_details)})
         self._workers = [
@@ -366,6 +491,20 @@ class AudioSession:
         data['caller_name'] = self._caller_name
         atomic_json(manifest, data)
         self.recording_file = destination
+
+    def set_call_type(self, call_type: str):
+        """Upgrade call_type (e.g. voice -> video) live without interrupting capture."""
+        if call_type not in ('voice', 'video', 'group_video') or self.state not in ('starting', 'recording'):
+            return
+        self._call_type = call_type
+        if self._temporary:
+            try:
+                manifest_path = self._temporary / 'session.json'
+                manifest = read_json(manifest_path)
+                manifest['call_type'] = call_type
+                atomic_json(manifest_path, manifest)
+            except OSError:
+                pass
 
     def add_bookmark(self, seconds, label='Mốc đánh dấu'):
         sec = max(0.0, round(float(seconds), 1))
@@ -417,6 +556,13 @@ class AudioSession:
                         data = json.loads((self._temporary / f'{role}.json').read_text(encoding='utf-8'))
                         if data.get('started') is not None:
                             self._started[role] = data['started']
+                        if isinstance(data.get('segments'), list):
+                            self._segments[role] = data['segments']
+                        reconn = int(data.get('reconnected') or 0)
+                        if reconn > self._reported_reconnects.get(role, 0):
+                            self._reported_reconnects[role] = reconn
+                            label_role = 'loa/tai nghe' if role == 'speaker' else 'micro'
+                            self.events.put(('info', f'Đã tự động nối lại {label_role} sau khi thay đổi thiết bị âm thanh.'))
                         self.levels[role] = float(data.get('level', 0)) if time.monotonic() - data.get('updated', 0) < 1.5 else 0
                         for fault in data.get('faults', []):
                             if fault not in self._faults:
@@ -441,9 +587,32 @@ class AudioSession:
         if self.state in ('starting', 'recording'):
             self._read_worker_status()
 
+    def _collect_extra_segments(self, temp):
+        extra = {}
+        for role in ('speaker', 'microphone'):
+            role_segs = []
+            recorded_segs = getattr(self, '_segments', {}).get(role, [])
+            if len(recorded_segs) > 1:
+                for seg in recorded_segs[1:]:
+                    seg_path = temp / seg['file']
+                    if track_duration(seg_path) > 0:
+                        role_segs.append((seg_path, seg.get('started') or self._started.get(role, 0)))
+            else:
+                # Recovery fallback: check for *_seg*.wav files on disk
+                prev_end = (self._started.get(role, 0) or 0) + track_duration(temp / f'{role}.wav')
+                for seg_path in sorted(temp.glob(f'{role}_seg*.wav')):
+                    d = track_duration(seg_path)
+                    if d > 0:
+                        role_segs.append((seg_path, prev_end))
+                        prev_end += d
+            if role_segs:
+                extra[role] = role_segs
+        return extra
+
     def _save_tracks(self, temp, destination, kind, recovering=False):
         sources = {role: temp / f'{role}.wav' for role in ('speaker', 'microphone')}
-        available = [role for role, path in sources.items() if track_duration(path) > 0]
+        extra_segments = self._collect_extra_segments(temp)
+        available = [role for role, path in sources.items() if track_duration(path) > 0 or bool(extra_segments.get(role))]
         if not available:
             raise RuntimeError('Chưa thu được dữ liệu âm thanh. Hãy kiểm tra thiết bị.')
         incomplete = len(available) < 2 or bool(self._faults)
@@ -451,13 +620,31 @@ class AudioSession:
         if incomplete:
             destination = destination.with_stem(destination.stem + ' - ' + label)
         destination = unique_path(destination)
-        if getattr(self, '_channel_mode', 'mixed') != 'mixed' or getattr(self, '_normalize', False) or getattr(self, '_denoise', False):
-            encode_audio(sources['speaker'], sources['microphone'], self._started, destination, kind,
-                         channel_mode=self._channel_mode, normalize=self._normalize, denoise=getattr(self, '_denoise', False))
+        has_dsp = (getattr(self, '_channel_mode', 'mixed') != 'mixed'
+                   or getattr(self, '_normalize', False)
+                   or getattr(self, '_denoise', False))
+        if has_dsp or extra_segments:
+            kwargs = {
+                'channel_mode': getattr(self, '_channel_mode', 'mixed'),
+                'normalize': getattr(self, '_normalize', False),
+                'denoise': getattr(self, '_denoise', False),
+            }
+            if extra_segments:
+                kwargs['extra_segments'] = extra_segments
+            encode_audio(sources['speaker'], sources['microphone'], self._started, destination, kind, **kwargs)
         else:
             encode_audio(sources['speaker'], sources['microphone'], self._started, destination, kind)
         self.recording_file = destination
-        duration = max(track_duration(sources[r]) for r in available)
+        role_durations = {}
+        for r in available:
+            base_dur = track_duration(sources[r])
+            extra_list = extra_segments.get(r, [])
+            if extra_list and self._started.get(r, 0) > 0:
+                last_p, last_st = extra_list[-1]
+                role_durations[r] = max(base_dur, (last_st - self._started[r]) + track_duration(last_p))
+            else:
+                role_durations[r] = base_dur + sum(track_duration(p) for p, _ in extra_list)
+        duration = max(role_durations.values())
         manifest = read_json(temp / 'session.json')
         details = manifest.get('session_details', {})
         ended_at = (manifest.get('ended_at') if recovering else self._ended_at)
@@ -467,15 +654,23 @@ class AudioSession:
             combined_ts.sort(key=lambda m: m.get('time', 0))
             saved_caller = (manifest.get('caller_name', '') if recovering
                             else (getattr(self, '_caller_name', '') or manifest.get('caller_name', '')))
-            peaks = compute_wav_peaks([sources[r] for r in available])
+            saved_call_type = (manifest.get('call_type', 'voice') if recovering
+                               else (getattr(self, '_call_type', 'voice') or manifest.get('call_type', 'voice')))
+            peak_wavs = (
+                [sources[r] for r in available if track_duration(sources[r]) > 0]
+                + [p for r in available for p, _ in extra_segments.get(r, [])]
+            )
+            peaks = compute_wav_peaks(peak_wavs)
             meta_payload = {
                 'duration': duration, 'status': label, 'sources': available,
                 'caller_name': saved_caller,
+                'call_type': saved_call_type,
+                'reconnected': bool(extra_segments),
                 'timestamps': combined_ts,
                 'created': datetime.now().isoformat(), 'recovered': recovering,
                 'started_at': manifest.get('created'), 'ended_at': ended_at,
                 'devices': details.get('devices', {}), 'purpose': details.get('purpose', 'call'),
-                'source_durations': {r: track_duration(sources[r]) for r in available},
+                'source_durations': role_durations,
                 'channel_mode': getattr(self, '_channel_mode', 'mixed'),
                 'normalized': getattr(self, '_normalize', False),
                 'denoised': getattr(self, '_denoise', False),
@@ -515,8 +710,13 @@ class AudioSession:
             self._read_worker_status()
             if getattr(self, '_is_automatic', False) and getattr(self, '_filter_short_calls', True) and self.session_details.get('purpose') != 'audio_check':
                 sources = {role: temp / f'{role}.wav' for role in ('speaker', 'microphone')}
-                available = [role for role, p in sources.items() if track_duration(p) > 0]
-                max_dur = max((track_duration(sources[r]) for r in available), default=0.0)
+                extra_segments = self._collect_extra_segments(temp)
+                available = [role for role, p in sources.items() if track_duration(p) > 0 or bool(extra_segments.get(role))]
+                max_dur = max(
+                    (track_duration(sources[r]) + sum(track_duration(p) for p, _ in extra_segments.get(r, []))
+                     for r in available),
+                    default=0.0,
+                )
                 if max_dur < 5.0:
                     shutil.rmtree(temp, ignore_errors=True)
                     outcome = ('discarded', f'Cuộc gọi kết thúc quá nhanh ({max_dur:.1f}s, nhỡ hoặc từ chối) — tự động bỏ qua.')
