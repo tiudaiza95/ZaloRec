@@ -39,23 +39,7 @@ class RecordingAdapter(
         RecyclerView.ViewHolder(binding.root) {
 
         fun bind(item: RecordingItem) {
-            binding.tvItemCaller.text = item.callerName
-            val durStr = CallTitleParser.formatDuration(item.durationSec)
-            val sizeStr = RecordingRepository.formatSize(item.sizeBytes)
-            binding.tvItemMeta.text = "${item.startedAt} • $durStr • $sizeStr"
-
-            binding.btnItemStar.setImageResource(
-                if (item.favorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline
-            )
-
-            val badges = buildList {
-                add(item.callType.labelVi)
-                if (item.favorite) add("★ Quan trọng")
-                if (item.silentWarning) add("⚠ Âm nhỏ")
-            }
-            binding.tvItemBadges.text = badges.joinToString("  •  ")
-
-            binding.btnItemStar.contentDescription = if (item.favorite) "Bỏ gắn sao" else "Gắn sao"
+            binding.bindDetails(item, showSize = true)
             binding.root.setOnClickListener { onPlayClick(item) }
             binding.btnItemPlay.setOnClickListener { onPlayClick(item) }
             binding.btnItemShare.setOnClickListener { onShareClick(item) }
@@ -63,4 +47,17 @@ class RecordingAdapter(
             binding.btnItemMore.setOnClickListener { onMoreClick(item, it) }
         }
     }
+}
+
+internal fun ItemRecordingBinding.bindDetails(item: RecordingItem, showSize: Boolean) {
+    tvItemCaller.text = item.callerName
+    tvItemMeta.text = buildList {
+        add(CallTitleParser.formatRecordingTime(item.startedAt))
+        add(CallTitleParser.formatDuration(item.durationSec))
+        if (showSize) add(RecordingRepository.formatSize(item.sizeBytes))
+    }.joinToString(" • ")
+    tvItemBadges.text = if (item.favorite) "${item.callLabel}  •  ★ Quan trọng" else item.callLabel
+    tvItemWarning.visibility = if (item.silentWarning) View.VISIBLE else View.GONE
+    btnItemStar.setImageResource(if (item.favorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline)
+    btnItemStar.contentDescription = if (item.favorite) "Bỏ gắn sao" else "Gắn sao"
 }

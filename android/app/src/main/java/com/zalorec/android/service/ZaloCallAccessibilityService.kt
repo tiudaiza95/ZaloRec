@@ -20,6 +20,7 @@ import com.zalorec.android.data.AppSettings
 import com.zalorec.android.util.CallLifecyclePolicy
 import com.zalorec.android.util.CallTracker
 import com.zalorec.android.model.CallDetectionResult
+import com.zalorec.android.model.CallDirection
 import com.zalorec.android.util.CallTitleParser
 import com.zalorec.android.util.OngoingDecision
 import com.zalorec.android.util.PermissionHelper
@@ -34,7 +35,24 @@ class ZaloCallAccessibilityService : AccessibilityService() {
     private var pendingStartRunnable: Runnable? = null
     private var restoreStandby = false
     private var startFailed = false
-    private var overlayView: TextView? = null
+    private var missingStartSince: Long? = null
+    private var pendingIncoming = false
+    private val overlay = RecordingOverlay<TextView> { view ->
+        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        try {
+            wm.removeViewImmediate(view)
+        } catch (_: IllegalArgumentException) {
+            // WindowManager has already removed this view.
+        } catch (_: Exception) {
+            DiagnosticLog.event(LogEvent.overlayErr)
+            runCatching {
+                val params = view.layoutParams as WindowManager.LayoutParams
+                params.flags = params.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
+                wm.updateViewLayout(view, params)
+            }
+            runCatching { wm.removeView(view) }
+        }
+    }
     private var watchdogQueued = false
     private val watchdogRunnable = Runnable {
         watchdogQueued = false
@@ -102,6 +120,7 @@ class ZaloCallAccessibilityService : AccessibilityService() {
         if (!tracker.watching || signals.isRingingOnlyUi) startFailed = false
         if (recording) {
             cancelPendingStart()
+            RecordingSessionController.updateCallEvidence(signals)
             when (tracker.ongoing(now, signals)) {
                 OngoingDecision.STOP_IMMEDIATELY -> {
                     stopAutoRecording(if (ui?.chatScreen == true) StopReason.chat else StopReason.ended)
@@ -112,14 +131,27 @@ class ZaloCallAccessibilityService : AccessibilityService() {
                     return
                 }
                 OngoingDecision.KEEP_RECORDING ->
-                    RecordingSessionController.updateLiveCallInfo(tracker.caller, tracker.type)
+                    RecordingSessionController.updateLiveCallInfo(tracker.caller, tracker.type, tracker.direction)
             }
         } else if (!startFailed && !RecordingSessionController.isRecordingNow() &&
             tracker.canStart(signals, manual)) {
-            if (source == Sample.pending) startAutoRecordingNow()
-            else scheduleConnectedAutoStart()
-        } else {
-            cancelPendingStart()
+            missingStartSince = null
+            if (source == Sample.pending) {
+                pendingStartRunnable = null
+                startAutoRecordingNow()
+            } else scheduleConnectedAutoStart()
+        } else if (pendingStartRunnable != null) {
+            val since = missingStartSince ?: now
+            missingStartSince = since
+            if (startFailed || RecordingSessionController.isRecordingNow() || !tracker.watching ||
+                !CallLifecyclePolicy.canWaitForStart(signals, manual, now - since,
+                    pendingIncoming && tracker.direction == CallDirection.INCOMING)) {
+                cancelPendingStart()
+            } else if (source == Sample.pending) {
+                // One final inspection if the 900 ms deadline falls inside an audio dropout.
+                handler.postDelayed(requireNotNull(pendingStartRunnable),
+                    CallLifecyclePolicy.START_GAP_MS - (now - since))
+            }
         }
         if (tracker.watching || manual || pendingStartRunnable != null || recording) watch()
     }
@@ -140,11 +172,16 @@ class ZaloCallAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         cancelPendingStart()
-        if (RecordingSessionController.isAutomaticNow()) watch() else removeOverlaySafely()
+        removeOverlaySafely()
+        if (RecordingSessionController.isAutomaticNow()) {
+            if (PermissionHelper.hasNotificationPermission(this)) watch()
+            else stopAutoRecording(StopReason.disconnected)
+        }
     }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        removeOverlaySafely()
         if (activeInstanceRef?.get() === this) {
             isServiceConnected = false
             activeInstanceRef = null
@@ -159,7 +196,6 @@ class ZaloCallAccessibilityService : AccessibilityService() {
             }
         }
         RecordingSessionController.releaseWakeLockSafely()
-        removeOverlaySafely()
         super.onDestroy()
     }
 
@@ -171,9 +207,9 @@ class ZaloCallAccessibilityService : AccessibilityService() {
 
     private fun scheduleConnectedAutoStart() {
         if (pendingStartRunnable != null) return
+        pendingIncoming = tracker.direction == CallDirection.INCOMING
         DiagnosticLog.event(LogEvent.scheduleStart)
         val task = Runnable {
-            pendingStartRunnable = null
             // Re-read both the real window and the audio graph after settling.
             inspect(Sample.pending)
         }
@@ -182,6 +218,7 @@ class ZaloCallAccessibilityService : AccessibilityService() {
     }
 
     private fun cancelPendingStart() {
+        missingStartSince = null
         pendingStartRunnable?.let {
             handler.removeCallbacks(it)
             DiagnosticLog.event(LogEvent.cancelStart)
@@ -192,14 +229,22 @@ class ZaloCallAccessibilityService : AccessibilityService() {
     private fun startAutoRecordingNow() {
         val caller = tracker.caller.ifBlank { "Cuộc gọi Zalo" }
         val type = tracker.type
+        overlay.start()
         showOverlaySafely(0L, false)
-        if (overlayView == null && !PermissionHelper.hasNotificationPermission(this)) {
+        if (!overlay.attached && !PermissionHelper.hasNotificationPermission(this)) {
+            removeOverlaySafely()
             DiagnosticLog.event(LogEvent.startErr)
             RecordingSessionController.postErrorNotice("Hãy bật thông báo để hiển thị trạng thái ghi âm.")
             startFailed = true
             return
         }
-        val res = RecordingSessionController.startRecording(this, true, caller, type)
+        val res = try {
+            RecordingSessionController.startRecording(this, true, caller, type, tracker.direction)
+        } catch (e: Exception) {
+            DiagnosticLog.event(LogEvent.startErr)
+            RecordingSessionController.postErrorNotice("Không thể bắt đầu ghi âm.")
+            Result.failure(e)
+        }
         if (res.isFailure) {
             startFailed = true
             removeOverlaySafely()
@@ -216,7 +261,11 @@ class ZaloCallAccessibilityService : AccessibilityService() {
                 CallRecordingService.cancelNotification(this, CallRecordingService.NOTIF_ID_RECORDING)
             } else {
                 CallRecordingService.postOrUpdateOngoingNotification(this, state)
-                showOverlaySafely(state.elapsedSec, state.osSilencedWarning)
+                showOverlaySafely(state.elapsedSec, state.osSilencedWarning, state.refreshOverlay)
+                if (!overlay.attached && !PermissionHelper.hasNotificationPermission(this)) {
+                    startFailed = true
+                    stopAutoRecording(StopReason.disconnected)
+                }
             }
         }
         watch()
@@ -236,38 +285,38 @@ class ZaloCallAccessibilityService : AccessibilityService() {
         if (saved != null) CallRecordingService.postRecordingSavedNotification(this, saved)
     }
 
-    private fun showOverlaySafely(elapsedSec: Long, isSilenced: Boolean) {
+    private fun showOverlaySafely(elapsedSec: Long, isSilenced: Boolean, refresh: Boolean = false) {
         if (!isServiceConnected) return
         try {
             val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
             val density = resources.displayMetrics.density
-            val tv = overlayView ?: TextView(this).apply {
-                textSize = 12f
-                alpha = 0.90f
-                setTextColor(Color.WHITE)
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                val padH = (10 * density).toInt()
-                val padV = (4 * density).toInt()
-                setPadding(padH, padV, padH, padV)
-                background = GradientDrawable().apply {
-                    cornerRadius = 18f * density
-                    setColor(Color.parseColor("#CCDC2626"))
+            val tv = overlay.show(refresh) { flags ->
+                TextView(this).apply {
+                    textSize = 12f
+                    alpha = 0.90f
+                    setTextColor(Color.WHITE)
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    val padH = (10 * density).toInt()
+                    val padV = (4 * density).toInt()
+                    setPadding(padH, padV, padH, padV)
+                    background = GradientDrawable().apply {
+                        cornerRadius = 18f * density
+                        setColor(Color.parseColor("#CCDC2626"))
+                    }
+                    val params = WindowManager.LayoutParams(
+                        WindowManager.LayoutParams.WRAP_CONTENT,
+                        WindowManager.LayoutParams.WRAP_CONTENT,
+                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                        flags,
+                        PixelFormat.TRANSLUCENT
+                    ).apply {
+                        gravity = Gravity.TOP or Gravity.END
+                        x = (10 * density).toInt()
+                        y = (6 * density).toInt()
+                    }
+                    wm.addView(this, params)
                 }
-                val params = WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-                    PixelFormat.TRANSLUCENT
-                ).apply {
-                    gravity = Gravity.TOP or Gravity.END
-                    x = (10 * density).toInt()
-                    y = (6 * density).toInt()
-                }
-                wm.addView(this, params)
-                overlayView = this
-            }
+            } ?: return
             val timer = CallTitleParser.formatDuration(elapsedSec.toDouble())
             tv.text = if (isSilenced) {
                 "● Ghi $timer ⚠ Loa ngoài"
@@ -275,30 +324,14 @@ class ZaloCallAccessibilityService : AccessibilityService() {
                 "● Ghi Zalo $timer"
             }
         } catch (_: Exception) {
+            removeOverlaySafely()
             DiagnosticLog.event(LogEvent.overlayErr)
         }
     }
 
     private fun removeOverlaySafely() {
-        val detachTask = Runnable {
-            val tv = overlayView ?: return@Runnable
-            overlayView = null
-            try {
-                val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-                if (tv.isAttachedToWindow) {
-                    wm.removeViewImmediate(tv)
-                } else {
-                    wm.removeView(tv)
-                }
-            } catch (_: IllegalArgumentException) {
-            } catch (_: Exception) {
-            }
-        }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            detachTask.run()
-        } else {
-            handler.post(detachTask)
-        }
+        if (Looper.myLooper() == Looper.getMainLooper()) overlay.stop()
+        else handler.post { overlay.stop() }
     }
 
     private fun scanWindows(event: AccessibilityEvent?, comm: Boolean): CallDetectionResult? {
@@ -366,5 +399,34 @@ class ZaloCallAccessibilityService : AccessibilityService() {
         fun onManualStopRequested() {
             activeInstanceRef?.get()?.handleManualStopRequested()
         }
+    }
+}
+
+/** Main-thread window ownership. Late ticks cannot recreate a stopped or interrupted badge. */
+internal class RecordingOverlay<T : Any>(private val detach: (T) -> Unit) {
+    private var active = false
+    private var view: T? = null
+    val attached get() = view != null
+
+    fun start() { active = true }
+
+    fun show(refresh: Boolean, attach: (Int) -> T): T? {
+        if (!active) return null
+        if (refresh) remove()
+        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        return view ?: attach(flags).also { view = it }
+    }
+
+    private fun remove() {
+        val current = view ?: return
+        view = null
+        detach(current)
+    }
+
+    fun stop() {
+        active = false
+        remove()
     }
 }

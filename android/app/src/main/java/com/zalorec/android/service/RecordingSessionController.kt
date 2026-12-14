@@ -13,6 +13,7 @@ import androidx.lifecycle.MutableLiveData
 import com.zalorec.android.audio.AudioCaptureEngine
 import com.zalorec.android.data.AppSettings
 import com.zalorec.android.data.RecordingRepository
+import com.zalorec.android.model.CallDirection
 import com.zalorec.android.model.CallType
 import com.zalorec.android.model.RecordingItem
 import com.zalorec.android.util.CallLifecyclePolicy
@@ -20,6 +21,7 @@ import com.zalorec.android.util.CallSignals
 import com.zalorec.android.util.CallTitleParser
 import com.zalorec.android.util.ReacquireAction
 import com.zalorec.android.util.PermissionHelper
+import com.zalorec.android.util.SilenceRecovery
 import java.io.File
 
 data class RecordingUiState(
@@ -33,6 +35,7 @@ data class RecordingUiState(
     val silentWarning: Boolean = false,
     val osSilencedWarning: Boolean = false,
     val bluetoothWarning: Boolean = false,
+    val refreshOverlay: Boolean = false,
     val lastSavedItem: RecordingItem? = null,
     val lastSavedNotice: String = "",
     val errorNotice: String = ""
@@ -78,10 +81,10 @@ object RecordingSessionController {
     private var startedAtMs: Long = 0L
     private var elapsedStartMs: Long = 0L
     private var zeroMeterTicks: Int = 0
-    private var silencedTicks: Int = 0
+    private var recovery = SilenceRecovery(false)
+    private var activeDirection: CallDirection? = null
+    private var hasCallEvidence = false
     private var silentWarningTriggered: Boolean = false
-    private var osSilencedWarningTriggered: Boolean = false
-    private var reacquireAttempted: Boolean = false
     private var speakerphoneTriggeredForSession: Boolean = false
     private var tickCallback: ((RecordingUiState) -> Unit)? = null
 
@@ -127,20 +130,12 @@ object RecordingSessionController {
                         silentWarningTriggered = true
                     }
 
-                    val silenced = eng.isClientSilencedByOs()
-                    if (silenced) {
-                        if (silencedTicks == 0) DiagnosticLog.event(LogEvent.osSilenced)
-                        silencedTicks++
-                        if (silencedTicks >= 8 && !reacquireAttempted && isAutomaticSession) {
-                            needsReacquire = true
-                            reacquireAttempted = true
-                        } else if (silencedTicks >= 8) {
-                            osSilencedWarningTriggered = true
-                        }
-                    } else {
-                        silencedTicks = 0
-                        osSilencedWarningTriggered = false
-                    }
+                    val screenOn = ctx.getSystemService(PowerManager::class.java).isInteractive
+                    val sample = recovery.update(android.os.SystemClock.elapsedRealtime(),
+                        screenOn, eng.isClientSilencedByOs())
+                    if (sample.logSilence) DiagnosticLog.event(
+                        if (screenOn) LogEvent.osSilenced else LogEvent.osSilencedScreenOff)
+                    needsReacquire = sample.retryDue && isAutomaticSession && hasCallEvidence
 
                     snapshot = RecordingUiState(
                         isStandbyActive = standbyFlag,
@@ -150,8 +145,9 @@ object RecordingSessionController {
                         callType = activeCallType,
                         elapsedSec = elapsed,
                         amplitudePercent = amp,
-                        silentWarning = silentWarningTriggered || osSilencedWarningTriggered,
-                        osSilencedWarning = osSilencedWarningTriggered,
+                        silentWarning = silentWarningTriggered || sample.warning,
+                        osSilencedWarning = sample.warning,
+                        refreshOverlay = sample.refreshOverlay,
                         bluetoothWarning = eng.isBluetoothOutputConnected()
                     )
                     publish(snapshot)
@@ -234,6 +230,12 @@ object RecordingSessionController {
         }
     }
 
+    fun updateCallEvidence(signals: CallSignals) {
+        synchronized(lock) {
+            hasCallEvidence = signals.hasRealCallEvidence && !signals.hasEndedUiSignal
+        }
+    }
+
     fun setOnTickCallback(callback: ((RecordingUiState) -> Unit)?) {
         tickCallback = callback
     }
@@ -242,7 +244,8 @@ object RecordingSessionController {
         context: Context,
         automatic: Boolean,
         callerName: String,
-        callType: CallType
+        callType: CallType,
+        direction: CallDirection? = null
     ): Result<String> {
         val ctx = context.applicationContext
         val settings = AppSettings(ctx)
@@ -255,9 +258,7 @@ object RecordingSessionController {
 
             appContext = ctx
             val nowMs = System.currentTimeMillis()
-            val resolvedCaller = callerName.trim().ifEmpty {
-                if (automatic) "Cuộc gọi Zalo" else "Ghi âm trực tiếp"
-            }
+            val resolvedCaller = CallTitleParser.recordingName(callerName, automatic)
             val targetFile = repo.uniqueAudioFile(resolvedCaller, nowMs, "m4a")
             val cap = AudioCaptureEngine(ctx)
 
@@ -286,10 +287,10 @@ object RecordingSessionController {
             startedAtMs = nowMs
             elapsedStartMs = android.os.SystemClock.elapsedRealtime()
             zeroMeterTicks = 0
-            silencedTicks = 0
+            recovery = SilenceRecovery(ctx.getSystemService(PowerManager::class.java).isInteractive)
+            activeDirection = if (automatic) direction else CallDirection.MANUAL
+            hasCallEvidence = automatic
             silentWarningTriggered = false
-            osSilencedWarningTriggered = false
-            reacquireAttempted = false
             speakerphoneTriggeredForSession = false
 
             if (settings.vibrateFeedback) {
@@ -326,13 +327,23 @@ object RecordingSessionController {
         var preservedCapture: com.zalorec.android.audio.CaptureResult? = null
         var preservedCaller = ""
         var preservedType = CallType.VOICE
+        val preservedDirection: CallDirection?
+        val preservedWarning: Boolean
         var preservedStartMs = 0L
         var preservedEndMs = 0L
         var preservedNotice = ""
 
         synchronized(lock) {
             val oldEng = engine ?: return
-            if (!oldEng.isRunning) return
+            if (!oldEng.isRunning || !isAutomaticSession || !hasCallEvidence) return
+            preservedDirection = activeDirection
+            preservedWarning = recovery.hadWarning
+            val silenced = oldEng.isClientSilencedByOs()
+            val screenOn = ctx.getSystemService(PowerManager::class.java).isInteractive
+            if (!recovery.beginRetry(android.os.SystemClock.elapsedRealtime(), screenOn, silenced)) {
+                if (!screenOn && silenced) DiagnosticLog.event(LogEvent.osSilencedScreenOff)
+                return
+            }
             val caller = activeCallerName
             val type = activeCallType
             val prevFile = activeFile
@@ -344,7 +355,7 @@ object RecordingSessionController {
                 val stopped = oldEng.stop()
                 if (stopped != null) {
                     preservedCapture = stopped
-                    preservedCaller = "$caller (Phần $segmentNumber)"
+                    preservedCaller = CallTitleParser.recordingName(caller, true, segmentNumber)
                     preservedType = type
                     preservedStartMs = startedAtMs
                     preservedEndMs = nowMs
@@ -356,7 +367,7 @@ object RecordingSessionController {
             }
 
             val restartMs = System.currentTimeMillis()
-            val newFile = repo.uniqueAudioFile(caller, restartMs, "m4a")
+            val newFile = repo.uniqueAudioFile(CallTitleParser.recordingName(caller, true, segmentNumber), restartMs, "m4a")
             val fresh = AudioCaptureEngine(ctx)
             val res = fresh.start(newFile)
             DiagnosticLog.event(if (res.isSuccess) LogEvent.startOk else LogEvent.startErr)
@@ -366,8 +377,6 @@ object RecordingSessionController {
                 startedAtMs = restartMs
                 elapsedStartMs = android.os.SystemClock.elapsedRealtime()
                 zeroMeterTicks = 0
-                silencedTicks = 0
-                osSilencedWarningTriggered = false
                 silentWarningTriggered = false
                 fresh.enableSpeakerphoneIfNeeded(settings.autoSpeakerphone)
             } else {
@@ -380,14 +389,15 @@ object RecordingSessionController {
         val preservedItem = preservedCapture?.let { cap ->
             runCatching {
                 repo.saveNewRecordingMetadata(
-                    audioFile = cap.file,
+                    audioFile = repo.finalizeAudioName(cap.file, preservedCaller, preservedStartMs),
                     callerName = preservedCaller,
                     callType = preservedType,
                     startedAtMs = preservedStartMs,
                     endedAtMs = preservedEndMs,
                     durationSec = cap.durationSec,
                     audioSourceUsed = cap.audioSourceLabel,
-                    silentWarning = false
+                    silentWarning = preservedWarning,
+                    callDirection = preservedDirection
                 )
             }.onSuccess {
                 DiagnosticLog.saved(it.durationSec)
@@ -423,9 +433,10 @@ object RecordingSessionController {
         }
     }
 
-    fun updateLiveCallInfo(newCallerName: String, newCallType: CallType) {
+    fun updateLiveCallInfo(newCallerName: String, newCallType: CallType, direction: CallDirection) {
         synchronized(lock) {
             if (engine?.isRunning != true) return
+            if (isAutomaticSession && direction == CallDirection.INCOMING) activeDirection = direction
             var changed = false
             if (CallTitleParser.isBetterCallerName(activeCallerName, newCallerName)) {
                 activeCallerName = newCallerName.trim()
@@ -452,6 +463,7 @@ object RecordingSessionController {
         val baseCaller: String
         val segNum: Int
         val finalType: CallType
+        val finalDirection: CallDirection?
         val startMs: Long
         val endMs: Long
         val hadSilentWarning: Boolean
@@ -468,10 +480,11 @@ object RecordingSessionController {
             segNum = segmentNumber
             segmentNumber = 1
             finalType = activeCallType
+            finalDirection = activeDirection
             startMs = startedAtMs
             endMs = System.currentTimeMillis()
             hadSilentWarning = silentWarningTriggered
-            hadOsSilence = osSilencedWarningTriggered
+            hadOsSilence = recovery.hadWarning
             keepStandby = standbyFlag
             activeFile = null
             captureResult = try {
@@ -481,7 +494,7 @@ object RecordingSessionController {
             }
         }
 
-        val finalCaller = if (segNum > 1) "$baseCaller (Phần $segNum)" else baseCaller
+        val finalCaller = CallTitleParser.recordingName(baseCaller, wasAuto, segNum)
 
         if (settings.vibrateFeedback) {
             vibrateShort(ctx)
@@ -492,7 +505,7 @@ object RecordingSessionController {
                 RecordingUiState(
                     isStandbyActive = keepStandby,
                     isRecording = false,
-                    lastSavedNotice = if (segNum > 1) "Đã giữ Phần 1. Phần sau chưa có âm thanh."
+                    lastSavedNotice = if (segNum > 1) "Đã giữ đoạn trước. Đoạn ghi tiếp chưa có âm thanh."
                         else "Cuộc gọi quá ngắn hoặc chưa có âm thanh."
                 )
             )
@@ -507,32 +520,24 @@ object RecordingSessionController {
                 RecordingUiState(
                     isStandbyActive = keepStandby,
                     isRecording = false,
-                    lastSavedNotice = if (segNum > 1) "Đã giữ Phần 1. Phần sau quá ngắn."
+                    lastSavedNotice = if (segNum > 1) "Đã giữ đoạn trước. Đoạn ghi tiếp quá ngắn."
                         else "Đã bỏ qua cuộc gọi ngắn dưới ${settings.minCallSeconds} giây."
                 )
             )
             return null
         }
 
-        val expectedStem = CallTitleParser.buildRecordingStem(finalCaller, startMs)
-        var savedFile = captureResult.file
-        if (!savedFile.nameWithoutExtension.startsWith(expectedStem)) {
-            val betterFile = repo.uniqueAudioFile(finalCaller, startMs, "m4a")
-            if (savedFile.renameTo(betterFile)) {
-                savedFile = betterFile
-            }
-        }
-
         val item = try {
             repo.saveNewRecordingMetadata(
-                audioFile = savedFile,
+                audioFile = repo.finalizeAudioName(captureResult.file, finalCaller, startMs),
                 callerName = finalCaller,
                 callType = finalType,
                 startedAtMs = startMs,
                 endedAtMs = endMs,
                 durationSec = captureResult.durationSec,
                 audioSourceUsed = captureResult.audioSourceLabel,
-                silentWarning = hadOsSilence || (hadSilentWarning && !captureResult.hadNonZeroAudio)
+                silentWarning = hadOsSilence || (hadSilentWarning && !captureResult.hadNonZeroAudio),
+                callDirection = finalDirection
             )
         } catch (_: Exception) {
             DiagnosticLog.event(LogEvent.saveErr)
@@ -548,7 +553,7 @@ object RecordingSessionController {
         }
 
         val notice = if (item.silentWarning) {
-            "Đã lưu (${CallTitleParser.formatDuration(item.durationSec)}) — ⚠ Tiếng nhỏ hoặc chưa bật Trợ năng"
+            "Đã lưu (${CallTitleParser.formatDuration(item.durationSec)}) — ⚠ Có thể bị nhỏ hoặc mất tiếng"
         } else {
             "Đã lưu: ${item.callerName} (${CallTitleParser.formatDuration(item.durationSec)})"
         }

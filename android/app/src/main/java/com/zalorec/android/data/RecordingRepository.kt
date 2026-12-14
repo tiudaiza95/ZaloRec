@@ -2,6 +2,7 @@ package com.zalorec.android.data
 
 import android.content.Context
 import android.os.Environment
+import com.zalorec.android.model.CallDirection
 import com.zalorec.android.model.CallType
 import com.zalorec.android.model.LibraryFilter
 import com.zalorec.android.model.RecordingItem
@@ -42,6 +43,14 @@ class RecordingRepository(val recordingsDir: File) {
         }
     }
 
+    // Apply a name learned after capture started to either segment, before creating its sidecar.
+    internal fun finalizeAudioName(file: File, caller: String, startMs: Long): File = synchronized(lock) {
+        val stem = CallTitleParser.buildRecordingStem(caller, startMs)
+        if (file.nameWithoutExtension.startsWith(stem)) return@synchronized file
+        val target = uniqueAudioFile(caller, startMs, file.extension)
+        if (file.renameTo(target)) target else file
+    }
+
     fun sidecarFile(audioFile: File): File = File(audioFile.parentFile, "${audioFile.name}.json")
 
     private fun audioFilesLocked() = recordingsDir.listFiles { file ->
@@ -73,13 +82,15 @@ class RecordingRepository(val recordingsDir: File) {
         endedAtMs: Long,
         durationSec: Double,
         audioSourceUsed: String,
-        silentWarning: Boolean
+        silentWarning: Boolean,
+        callDirection: CallDirection? = if (callType == CallType.MANUAL) CallDirection.MANUAL else null
     ): RecordingItem {
         synchronized(lock) {
             val iso = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT)
             val root = JSONObject().apply {
-                put("caller_name", callerName.ifBlank { "Cuộc gọi Zalo" })
+                put("caller_name", CallTitleParser.recordingName(callerName, callType != CallType.MANUAL))
                 put("call_type", callType.wireValue)
+                callDirection?.let { put("call_direction", it.wireValue) }
                 put("started_at", iso.format(Date(startedAtMs)))
                 put("ended_at", iso.format(Date(endedAtMs)))
                 put("duration", (durationSec * 100.0).toLong() / 100.0)
@@ -242,13 +253,14 @@ class RecordingRepository(val recordingsDir: File) {
         return RecordingItem(
             file = file,
             fileName = file.name,
-            callerName = caller,
+            callerName = CallTitleParser.displayName(caller),
             callType = callType,
             startedAt = started,
             durationSec = dur,
             sizeBytes = file.length(),
             favorite = meta.optBoolean("favorite", false),
-            silentWarning = meta.optBoolean("silent_warning", false)
+            silentWarning = meta.optBoolean("silent_warning", false),
+            callDirection = CallDirection.fromWire(meta.optString("call_direction"))
         )
     }
 

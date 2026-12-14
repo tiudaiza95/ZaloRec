@@ -158,7 +158,7 @@ class SettingsFragment : Fragment() {
         syncSwitches()
         binding.swIgnoreShort.text = "Bỏ qua cuộc gọi dưới ${settings.minCallSeconds} giây"
         binding.btnRetention.text = "Tự dọn bản ghi cũ: ${formatRetention(settings.retentionDays)}"
-        binding.tvCurrentVersionInfo.text = "ZaloRec Lite v${BuildConfig.VERSION_NAME}"
+        binding.tvCurrentVersionInfo.text = "ZaloRec v${BuildConfig.VERSION_NAME}"
 
         val ctx = requireContext()
         val mic = if (PermissionHelper.hasMicPermission(ctx)) "✅ Đã bật" else "❌ Chưa bật"

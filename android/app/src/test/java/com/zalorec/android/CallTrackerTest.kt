@@ -119,6 +119,17 @@ class CallTrackerTest {
         assertTrue(tracker.canStart(tick(null, 1900, mic = true, screen = false), false))
     }
 
+    @Test fun staleIncomingRingAndMicFlickerKeepInspectionButRequireAnswerAgain() {
+        tick(ringing)
+        assertTrue(tracker.canStart(tick(ringing, 500, mic = true, screen = false), false))
+        val gap = tick(ringing, 600, screen = false)
+        assertFalse(tracker.canStart(gap, false))
+        assertTrue(CallLifecyclePolicy.canWaitForStart(gap, false, 390, pendingIncoming = true))
+        assertFalse(CallLifecyclePolicy.canWaitForStart(gap, false, 450, pendingIncoming = true))
+        assertTrue(tracker.canStart(tick(ringing, 1000, mic = true, screen = false), false))
+        assertFalse(CallLifecyclePolicy.canWaitForStart(tick(parse("Tin nhắn"), 1100), false, 0, true))
+    }
+
     @Test fun keyguardAndHeadsUpAnswerWithoutNewZaloWindow() {
         for (locked in listOf(true, false)) {
             tracker.reset()

@@ -105,7 +105,7 @@ class PlayerBottomSheetDialog : BottomSheetDialogFragment() {
     private fun bindItem(item: RecordingItem) {
         currentItem = item
         binding.tvPlayerCaller.text = item.callerName
-        binding.tvPlayerSubtitle.text = item.callType.labelVi + " • " + item.startedAt
+        binding.tvPlayerSubtitle.text = item.callLabel + " • " + CallTitleParser.formatRecordingTime(item.startedAt)
         binding.btnPlayerStar.setImageResource(if (item.favorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline)
         binding.btnPlayerStar.contentDescription = if (item.favorite) "Bỏ gắn sao" else "Gắn sao"
         if (!isPrepared) binding.tvTotalTime.text = CallTitleParser.formatDuration(item.durationSec)

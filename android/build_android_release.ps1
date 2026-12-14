@@ -66,7 +66,7 @@ try {
     & "$env:JAVA_HOME\bin\java.exe" -Xmx2048m `
         -classpath $gradleLauncher `
         org.gradle.launcher.GradleMain `
-        :app:testDebugUnitTest :app:assembleRelease `
+        :app:test :app:assembleRelease `
         "-PzalorecStoreFile=$keystorePath" `
         '-PzalorecKeyAlias=zalorec' `
         --no-daemon --console=plain
@@ -134,7 +134,7 @@ $versionObj = [ordered]@{
     version_code = $versionCode
     apk_url      = "https://github.com/tiudaiza95/ZaloRec/releases/download/android-v$versionName/ZaloRec-Android-$versionName.apk"
     apk_sha256   = $sha256
-    notes        = "ZaloRec v$versionName Lite. Sửa tự dừng khi về chat, phân biệt đổ chuông và bắt máy, thu gọn màn hình chính và thêm nhật ký kỹ thuật trong Cài đặt."
+    notes        = "ZaloRec v$versionName. Giữ màn hình sáng khi ghi cuộc gọi, tránh tách bản ghi khi màn hình tắt. Thêm cảnh báo mất tiếng, chiều cuộc gọi và ngày giờ dễ đọc."
     force_update = $false
 }
 $jsonOut = ($versionObj | ConvertTo-Json -Depth 4).Replace("`r`n", "`n")

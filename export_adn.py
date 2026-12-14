@@ -323,7 +323,7 @@ def analyze_apk(apk_path: Path) -> list[str]:
 
 def build_report() -> str:
     now_str = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    _, git_head = run_cmd(['git', 'log', '-n', '1', '--oneline'], cwd=SOURCE_DIR)
+    _, git_head = run_cmd(['git', 'rev-parse', '--short', 'HEAD'], cwd=SOURCE_DIR)
     _, git_remote = run_cmd(['git', 'remote', 'get-url', 'origin'], cwd=SOURCE_DIR)
     _, git_log = run_cmd(['git', 'log', '-n', '8', '--oneline'], cwd=SOURCE_DIR)
 
@@ -396,7 +396,9 @@ def build_report() -> str:
     add('1.2 Cây thư mục mã nguồn sạch (`Source/`):')
     lines.extend(clean_tree(SOURCE_DIR, max_depth=6))
     add('')
-    add('1.3 Lịch sử 8 commit Git gần nhất:')
+    add('1.3 Tóm tắt 8 commit Git gần nhất:')
+    # Normalize the legacy Android edition name only in this summary. Keep Git untouched.
+    git_log = re.sub(r'(release\(android\): v1\.3\.[01]) Lite\b', r'\1', git_log)
     for ln in git_log.splitlines():
         add(f'  * {ln}')
     add('')
@@ -443,7 +445,7 @@ def build_report() -> str:
             add(f'--- [android/{cfg_name}] ({cfg_path.stat().st_size:,} bytes) ---')
             if cfg_name == 'build_android_release.ps1':
                 add('  • Quy trình: Tạo/nạp PKCS12 RSA-3072 keystore lưu mật khẩu bằng Windows DPAPI (`ZaloRec_Release.keystore.dpapi`),')
-                add('    chạy `:app:testDebugUnitTest :app:assembleRelease`, `zipalign -f -p 4`, `apksigner sign` (v2+v3),')
+                add('    chạy `:app:test :app:assembleRelease`, `zipalign -f -p 4`, `apksigner sign` (v2+v3),')
                 add('    xuất `ZaloRec-Android-<ver>.apk` + `ZaloRec-Android.apk` và sinh `android/version.json` kèm SHA-256.')
             else:
                 for ln in cfg_path.read_text(encoding='utf-8', errors='replace').splitlines():
@@ -495,7 +497,7 @@ def build_report() -> str:
 
     # PHAN 5
     add(sep)
-    add('5. NHẬT KÝ TIẾN HÓA & PHÂN TÍCH LỖI THỰC TẾ TRÊN ANDROID (v1.0.0 -> v1.1.0 -> v1.2.0 -> v1.2.1 -> v1.3.0 Lite -> v1.3.1 Lite)')
+    add('5. NHẬT KÝ TIẾN HÓA & PHÂN TÍCH LỖI THỰC TẾ TRÊN ANDROID (v1.0.0 -> v1.1.0 -> v1.2.0 -> v1.2.1 -> v1.3.0 -> v1.3.1 -> v1.3.2)')
     add(sep)
     add('* Phiên bản v1.0.0 (versionCode 10000):')
     add('  - Vấn đề gặp phải: Báo "Ứng dụng chưa được cài đặt" khi cài trên điện thoại thực tế.')
@@ -544,7 +546,7 @@ def build_report() -> str:
     add('    hop redirect 301/302/303/307/308 và tự dọn rác `.part`/APK cũ.')
     add('')
 
-    add('* Phiên bản v1.3.0 Lite (versionCode 10300):')
+    add('* Phiên bản v1.3.0 (versionCode 10300):')
     add('  - Lược bỏ Gemini và kho khóa AI, đánh dấu mốc, ghi chú, biên bản, chỉnh tốc độ phát và xuất Music.')
     add('  - Giữ nghe lại, tua 10 giây, gửi Zalo, đổi tên, gắn sao, tìm kiếm không dấu và xác nhận xóa.')
     add('  - Giữ trường JSON cũ khi đổi tên hoặc gắn sao. Bỏ qua bản ghi gắn sao hoặc JSON lỗi khi tự dọn.')
@@ -554,13 +556,23 @@ def build_report() -> str:
     add('  - Bật R8, thu gọn tài nguyên và lọc vi/en. Giữ SDK 24/34/34 cùng mã ứng dụng để cài đè.')
     add('')
 
-    add('* Phiên bản v1.3.1 Lite (versionCode 10301):')
+    add('* Phiên bản v1.3.1 (versionCode 10301):')
     add('  - Quét lại từng cửa sổ Zalo và âm thanh mỗi 900 ms khi chờ/ghi. Dừng ngay khi về chat hoặc có báo kết thúc.')
     add('  - Bỏ qua lịch sử và ô nhập tin nhắn. Khi mất cả UI và âm thanh, chế độ đàm thoại không giữ phiên ghi.')
     add('  - Tách chuông đến/đi, giữ tên lúc đổ chuông, xác nhận mic ngoài khi nhận cuộc gọi rồi tắt màn hình.')
     add('  - Một chủ phiên ghi. Kiểm tra ID phiên micro, dọn overlay, thông báo, loa và WakeLock khi dừng.')
     add('  - Thu gọn Home, thêm lối mở quyền bị hạn chế và thông báo chạm ghi khi Android chặn ghi nền.')
     add('  - Cài đặt có nhật ký kỹ thuật cục bộ tối đa 100 dòng, dưới 32 KiB, không đưa tên hoặc tin nhắn vào log.')
+    add('')
+
+    add('* Phiên bản v1.3.2 (versionCode 10302)')
+    add('  - Dùng tên ZaloRec thống nhất. Huy hiệu ghi âm giữ màn hình sáng và được gỡ khi dừng, lỗi hoặc bị ngắt.')
+    add('  - Khi màn hình tắt, ghi log osSilencedScreenOff nếu Android chặn micro. Giữ nguyên phiên và lượt thử lại.')
+    add('  - Khi sáng lại, gắn lại huy hiệu. Chỉ thử thu lại một lần nếu micro vẫn bị chặn liên tục 2 giây')
+    add('    khi màn hình sáng và còn tín hiệu cuộc gọi. Cờ cảnh báo được lưu cả khi tiếng đã trở lại.')
+    add('  - Chờ tối đa 450 ms khi tín hiệu âm thanh chập chờn lúc kết nối. Hủy ngay khi về chat hoặc kết thúc.')
+    add('  - Đoạn đầu giữ nguyên tên, đoạn sau có nhãn (ghi tiếp). Giữ mốc giờ trong tên tệp .m4a.')
+    add('  - Thẻ bản ghi có nhãn chiều gọi, cảnh báo mất tiếng và ngày giờ tiếng Việt. Vẫn đọc được dữ liệu cũ.')
     add('')
 
     # PHAN 6
@@ -597,6 +609,7 @@ def build_report() -> str:
     add('      - Tên file chuẩn  : `<Tên người gọi> - HHhMMmSSs - DD-MM-YYYY.m4a`')
     add('      - File sidecar JSON (`<audio>.json`):')
     add('        { "caller_name", "call_type" ("voice"|"video"|"group_video"|"manual"), "started_at",')
+    add('          "call_direction" (tùy chọn, "incoming"|"outgoing"|"manual"),')
     add('          "ended_at", "duration", "favorite", "note", "summary", "transcription",')
     add('          "timestamps": [{"time": float, "label": str}], "audio_source", "silent_warning" }')
     add('      - OTA Manifest (`version.json`): `{ "version", "version_code", "apk_url", "apk_sha256", "notes", "force_update" }`')

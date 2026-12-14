@@ -1,8 +1,8 @@
 {
-  "version": "1.3.1",
-  "version_code": 10301,
-  "apk_url": "https://github.com/tiudaiza95/ZaloRec/releases/download/android-v1.3.1/ZaloRec-Android-1.3.1.apk",
-  "apk_sha256": "ff88d0cf6815943abbd389e582622b6cba9537eae72d7e0a5f02441b66f09627",
-  "notes": "ZaloRec v1.3.1 Lite. Sửa tự dừng khi về chat, phân biệt đổ chuông và bắt máy, thu gọn màn hình chính và thêm nhật ký kỹ thuật trong Cài đặt.",
+  "version": "1.3.2",
+  "version_code": 10302,
+  "apk_url": "https://github.com/tiudaiza95/ZaloRec/releases/download/android-v1.3.2/ZaloRec-Android-1.3.2.apk",
+  "apk_sha256": "6a8b73421fb68ab26df765f8dbadcae68844b48b0e3f6808a2aee62a3f65d674",
+  "notes": "ZaloRec v1.3.2. Giữ màn hình sáng khi ghi cuộc gọi, tránh tách bản ghi khi màn hình tắt. Thêm cảnh báo mất tiếng, chiều cuộc gọi và ngày giờ dễ đọc.",
   "force_update": false
 }

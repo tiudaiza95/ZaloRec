@@ -18,6 +18,14 @@ enum class CallType(val wireValue: String, val labelVi: String) {
     }
 }
 
+enum class CallDirection(val wireValue: String) {
+    INCOMING("incoming"), OUTGOING("outgoing"), MANUAL("manual");
+
+    companion object {
+        fun fromWire(value: String?) = entries.firstOrNull { it.wireValue == value }
+    }
+}
+
 enum class LibraryFilter {
     ALL,
     VIDEO,
@@ -34,8 +42,17 @@ data class RecordingItem(
     val durationSec: Double,
     val sizeBytes: Long,
     val favorite: Boolean,
-    val silentWarning: Boolean = false
-)
+    val silentWarning: Boolean = false,
+    val callDirection: CallDirection? = null
+) {
+    val callLabel: String
+        get() = when (callDirection) {
+            CallDirection.INCOMING -> if (callType.isVideo) "Video đến" else "Gọi đến"
+            CallDirection.OUTGOING -> if (callType.isVideo) "Video đi" else "Gọi đi"
+            CallDirection.MANUAL -> "Ghi âm tay"
+            null -> if (callType == CallType.VIDEO) "Gọi video" else callType.labelVi
+        }
+}
 
 data class CallDetectionResult(
     val isActiveCall: Boolean,

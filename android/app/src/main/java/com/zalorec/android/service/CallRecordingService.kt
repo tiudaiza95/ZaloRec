@@ -281,6 +281,7 @@ class CallRecordingService : Service() {
             RecordingSessionController.isManualStoppedInCurrentCall(),
             getSystemService(PowerManager::class.java).isInteractive)
         if (ownsRecording && RecordingSessionController.isAutomaticNow()) {
+            RecordingSessionController.updateCallEvidence(signals)
             val now = android.os.SystemClock.elapsedRealtime()
             if (signals.hasRealCallEvidence) {
                 evidenceLostSinceMs = 0L

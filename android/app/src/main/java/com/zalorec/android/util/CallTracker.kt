@@ -1,6 +1,7 @@
 package com.zalorec.android.util
 
 import com.zalorec.android.model.CallDetectionResult
+import com.zalorec.android.model.CallDirection
 import com.zalorec.android.model.CallType
 
 /** Main-thread state scoped to one Zalo call. Never attribute unrelated VoIP to Zalo. */
@@ -15,6 +16,7 @@ internal class CallTracker {
         private set
     var type = CallType.VOICE
         private set
+    val direction get() = if (incoming) CallDirection.INCOMING else CallDirection.OUTGOING
     val watching get() = ringing || connected
 
     fun reset() {
@@ -49,6 +51,7 @@ internal class CallTracker {
         if (ringing && now - lastRing > ringTimeout) reset()
 
         if (ui != null && (active || ring)) {
+            if (active && ui.incoming) incoming = true
             if (CallTitleParser.isBetterCallerName(caller, ui.callerName)) caller = ui.callerName
             if (ui.callType == CallType.GROUP_VIDEO || !type.isVideo) type = ui.callType
         }

@@ -249,17 +249,7 @@ class HomeFragment : Fragment() {
         val inflater = LayoutInflater.from(requireContext())
         for (item in recent) {
             val cardBinding = ItemRecordingBinding.inflate(inflater, binding.containerRecent, false)
-            cardBinding.tvItemCaller.text = item.callerName
-            cardBinding.tvItemMeta.text = "${item.startedAt} • ${CallTitleParser.formatDuration(item.durationSec)}"
-            cardBinding.tvItemBadges.text = if (item.silentWarning) {
-                "${item.callType.labelVi} • ⚠ Tiếng nhỏ/bị chặn"
-            } else {
-                item.callType.labelVi
-            }
-            cardBinding.btnItemStar.setImageResource(
-                if (item.favorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline
-            )
-            cardBinding.btnItemStar.contentDescription = if (item.favorite) "Bỏ gắn sao" else "Gắn sao"
+            cardBinding.bindDetails(item, showSize = false)
             cardBinding.btnItemMore.visibility = View.GONE
 
             cardBinding.root.setOnClickListener { PlayerBottomSheetDialog.open(parentFragmentManager, item) }

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ZaloRec</string>
-    <string name="app_title_header">ZaloRec Lite</string>
+    <string name="app_title_header">ZaloRec</string>
     <string name="tab_record">Ghi âm</string>
     <string name="tab_library">Bản ghi</string>
     <string name="tab_settings">Cài đặt</string>
@@ -37,7 +37,8 @@
     <string name="btn_guide_accessibility">Mở Trợ năng</string>
     <string name="guide_battery">3. Nếu máy thường tắt ZaloRec khi khóa màn hình, hãy kiểm tra cài đặt pin.</string>
     <string name="btn_guide_battery">Mở cài đặt pin</string>
-    <string name="guide_consent">Hãy báo cho người cùng gọi trước khi ghi. Dùng loa ngoài giúp micro thu giọng bên kia rõ hơn. Kiểm tra lại âm thanh sau cuộc gọi đầu tiên.</string>
+    <string name="guide_consent">Hãy báo cho người cùng gọi trước khi ghi. Dùng loa ngoài giúp micro thu giọng bên kia rõ hơn. Giữ màn hình sáng, tránh bấm nút nguồn khi gọi để thu tiếng rõ hơn. Kiểm tra lại âm thanh sau cuộc gọi đầu tiên.</string>
+    <string name="recording_silent_warning">Có thể bị nhỏ hoặc mất tiếng khi tắt màn hình</string>
     <string name="btn_update_action">CẬP NHẬT NGAY</string>
     <string name="btn_update_later">Để sau</string>
     <string name="btn_fix_mic">Cho phép micro và thông báo</string>

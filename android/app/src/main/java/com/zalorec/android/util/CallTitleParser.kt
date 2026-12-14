@@ -4,6 +4,7 @@ import com.zalorec.android.model.CallDetectionResult
 import com.zalorec.android.model.CallType
 import java.text.Normalizer
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -310,6 +311,43 @@ object CallTitleParser {
             end += Character.charCount(cp)
         }
         return cleaned.substring(0, end).trimEnd(' ', '.').ifEmpty { "Zalo" }
+    }
+
+    fun recordingName(caller: String, automatic: Boolean, segment: Int = 1): String {
+        val base = caller.trim().ifBlank { if (automatic) "Cuộc gọi Zalo" else "Ghi âm trực tiếp" }
+        return when {
+            segment <= 1 -> base
+            segment == 2 -> "$base (ghi tiếp)"
+            else -> "$base (ghi tiếp ${segment - 1})"
+        }
+    }
+
+    private val oldSegment = Regex("""^(.+) \(Phần ([1-9]\d*)\)$""")
+
+    fun displayName(caller: String): String {
+        val match = oldSegment.matchEntire(caller) ?: return caller
+        val segment = match.groupValues[2].toIntOrNull() ?: return caller
+        return recordingName(match.groupValues[1], true, segment)
+    }
+
+    // Sidecars use local wall time. Subtract a calendar day even across New Year or DST.
+    fun formatRecordingTime(startedAt: String, nowMs: Long = System.currentTimeMillis()): String {
+        val iso = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).apply { isLenient = false }
+        val date = runCatching { iso.parse(startedAt) }.getOrNull() ?: return startedAt
+        val now = Calendar.getInstance(Locale.ROOT).apply { timeInMillis = nowMs }
+        val start = Calendar.getInstance(Locale.ROOT).apply { time = date }
+        fun sameDay() = now.get(Calendar.YEAR) == start.get(Calendar.YEAR) &&
+            now.get(Calendar.DAY_OF_YEAR) == start.get(Calendar.DAY_OF_YEAR)
+        val sameYear = now.get(Calendar.YEAR) == start.get(Calendar.YEAR)
+        val today = sameDay()
+        now.add(Calendar.DAY_OF_MONTH, -1)
+        val pattern = when {
+            today -> "'Hôm nay,' HH:mm"
+            sameDay() -> "'Hôm qua,' HH:mm"
+            sameYear -> "dd/MM, HH:mm"
+            else -> "dd/MM/yyyy, HH:mm"
+        }
+        return SimpleDateFormat(pattern, Locale.ROOT).format(date)
     }
 
     fun buildRecordingStem(caller: String?, epochMs: Long): String {

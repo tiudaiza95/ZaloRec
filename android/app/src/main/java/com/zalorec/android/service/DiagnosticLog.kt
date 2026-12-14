@@ -10,7 +10,7 @@ import java.util.concurrent.Executors
 
 internal enum class LogEvent {
     accessibilityOn, accessibilityOff, standbyOn, standbyOff, scheduleStart, cancelStart,
-    startOk, startErr, fallbackA11yStart, osSilenced, reacquire, discardedShort, saveErr,
+    startOk, startErr, fallbackA11yStart, osSilenced, osSilencedScreenOff, reacquire, discardedShort, saveErr,
     promotionBlockedSecurity, promotionBlockedBackground, promotionBlockedOther, overlayErr
 }
 
