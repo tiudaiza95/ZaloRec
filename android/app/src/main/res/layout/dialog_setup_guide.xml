@@ -12,7 +12,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Hướng dẫn dùng ZaloRec cực dễ (chỉ 2 bước)"
+            android:text="Hướng dẫn bật quyền cho máy mới (chỉ làm 1 lần)"
             android:textColor="@color/text_primary"
             android:textSize="20sp"
             android:textStyle="bold" />
@@ -21,35 +21,51 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:text="Bước 1: Cho phép quyền Micro &amp; Thông báo ngay khi mở ứng dụng. ZaloRec sẽ tự bật Chế độ trực (biểu tượng micro nhỏ trên thanh thông báo) để tự nhận biết mỗi khi có cuộc gọi thoại hoặc video Zalo."
+            android:text="Bước 1: Cho phép Micro &amp; Thông báo."
             android:textColor="@color/text_primary"
             android:textSize="16sp" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="Bước 2 (Khuyên dùng cho máy Samsung, Xiaomi, OPPO):\nVào mục Pin của ứng dụng chọn 'Không hạn chế' để điện thoại không tự tắt ZaloRec khi chạy ngầm qua đêm."
+            android:layout_marginTop="10dp"
+            android:text="Bước 2 (Bắt buộc để Android 10–16 KHÔNG tắt tiếng cuộc gọi Zalo):\nBật Trợ năng (Accessibility) cho ZaloRec. Nếu vào Cài đặt Hỗ trợ thấy chữ ZaloRec bị mờ xám:\n  1. Bấm 'Mở Thông tin ứng dụng' bên dưới.\n  2. Chạm dấu 3 chấm (⋮) góc trên bên phải.\n  3. Chọn 'Cho phép cài đặt bị hạn chế' (Allow restricted settings) và nhập mật khẩu máy.\n  4. Bấm 'Mở Cài đặt Hỗ trợ' → Ứng dụng đã tải xuống → Bật 'ZaloRec'."
             android:textColor="@color/text_primary"
             android:textSize="15sp" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnGuideBattery"
-            style="@style/ZaloRec.BigButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:backgroundTint="@color/brand_blue"
-            android:text="Mở cài đặt Pin cho ZaloRec"
-            android:textColor="@android:color/white" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnGuideAppInfo"
             style="@style/ZaloRec.OutlinedButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Mở Thông tin ứng dụng (góc 3 chấm ⋮)" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnGuideAccessibility"
+            style="@style/ZaloRec.BigButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Mở Thông tin ứng dụng ZaloRec" />
+            android:backgroundTint="@color/brand_blue"
+            android:text="Mở Cài đặt Hỗ trợ (Bật ZaloRec)"
+            android:textColor="@android:color/white" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Bước 3: Chọn Pin → 'Không hạn chế' để điện thoại Samsung/Xiaomi/OPPO giữ ứng dụng chạy ổn định."
+            android:textColor="@color/text_primary"
+            android:textSize="15sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnGuideBattery"
+            style="@style/ZaloRec.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Mở cài đặt Pin cho ZaloRec" />
 
         <TextView
             android:layout_width="match_parent"
@@ -57,7 +73,7 @@
             android:layout_marginTop="14dp"
             android:background="@color/status_ready_bg"
             android:padding="12dp"
-            android:text="Mẹo nghe rõ cả 2 người:\nHãy giữ bật mục 'Tự bật loa ngoài khi gọi Zalo' (trừ khi ba đang đeo tai nghe). Nếu gọi xong thấy tên là 'Cuộc gọi Zalo', ba có thể chạm nút Đổi tên để chọn nhanh Con trai / Con gái / Gia đình."
+            android:text="Mẹo thu rõ cả 2 đầu dây:\nHãy giữ bật 'Tự bật loa ngoài khi gọi Zalo'. Trong cuộc gọi, trên đỉnh màn hình sẽ hiện chấm đỏ nhỏ 'Đang ghi Zalo' và tự tắt sau 3 giây khi cúp máy."
             android:textColor="@color/status_ready_fg"
             android:textSize="15sp" />
 

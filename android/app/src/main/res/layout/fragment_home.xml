@@ -66,12 +66,22 @@
                         android:textColor="@android:color/white" />
 
                     <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnFixAccessibility"
+                        style="@style/ZaloRec.BigButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="8dp"
+                        android:backgroundTint="@color/brand_blue"
+                        android:text="2. Bật Trợ năng (Để thu rõ tiếng Zalo)"
+                        android:textColor="@android:color/white" />
+
+                    <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnFixBattery"
                         style="@style/ZaloRec.OutlinedButton"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginBottom="8dp"
-                        android:text="Giúp máy không tự tắt ZaloRec (Pin)"
+                        android:text="3. Giúp máy không tự tắt ZaloRec (Pin)"
                         android:textColor="@color/brand_blue_dark" />
 
                     <com.google.android.material.button.MaterialButton
@@ -79,7 +89,7 @@
                         style="@style/ZaloRec.OutlinedButton"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Xem hướng dẫn nhanh"
+                        android:text="Hướng dẫn bật quyền cho Android 13–16"
                         android:textColor="@color/text_primary" />
                 </LinearLayout>
             </LinearLayout>

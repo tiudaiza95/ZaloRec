@@ -82,7 +82,7 @@ class CallTitleParserTest {
     }
 
     @Test
-    fun analyzeZaloScreenRecognizesIncomingRingingBeforeAnswer() {
+    fun analyzeZaloScreenRecognizesIncomingAndOutgoingRingingBeforeAnswer() {
         val ringRes = CallTitleParser.analyzeZaloScreen(
             packageName = "com.zing.zalo",
             className = "com.zing.zalo.ui.IncomingCallScreen",
@@ -92,6 +92,16 @@ class CallTitleParserTest {
         assertFalse(ringRes.isActiveCall)
         assertTrue(ringRes.isRingingOnly)
         assertEquals("Bác Năm", ringRes.callerName)
+
+        val outgoingRingRes = CallTitleParser.analyzeZaloScreen(
+            packageName = "com.zing.zalo",
+            className = "com.zing.zalo.call.InCallActivity",
+            visibleTexts = listOf("Con Trai", "Đang đổ chuông", "Loa ngoài", "Tắt mic", "Kết thúc"),
+            isInCommunicationMode = true
+        )
+        assertFalse(outgoingRingRes.isActiveCall)
+        assertTrue(outgoingRingRes.isRingingOnly)
+        assertEquals("Con Trai", outgoingRingRes.callerName)
     }
 
     @Test

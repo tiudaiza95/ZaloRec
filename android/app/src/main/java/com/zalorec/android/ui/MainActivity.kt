@@ -133,6 +133,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun ensureStandbyIfReady() {
+        if (PermissionHelper.isAccessibilityEnabled(this)) {
+            if (RecordingSessionController.isStandbyActiveNow()) {
+                CallRecordingService.stopStandby(this)
+            }
+            return
+        }
         if (settings.autoRecordZalo &&
             PermissionHelper.hasMicPermission(this) &&
             !RecordingSessionController.isStandbyActiveNow() &&

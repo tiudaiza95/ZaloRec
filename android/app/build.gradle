@@ -10,8 +10,8 @@ android {
         applicationId 'com.zalorec.android'
         minSdk 24
         targetSdk 34
-        versionCode 10100
-        versionName '1.1.0'
+        versionCode 10200
+        versionName '1.2.0'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         buildConfigField 'String', 'DEFAULT_UPDATE_URL', '"https://raw.githubusercontent.com/tiudaiza95/ZaloRec/main/android/version.json"'
     }

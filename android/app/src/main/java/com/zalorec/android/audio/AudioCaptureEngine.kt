@@ -18,8 +18,9 @@ data class CaptureResult(
 )
 
 /**
- * Reliable Android MediaRecorder AAC (.m4a) engine with multi-source fallback
- * and safe Auto-Speakerphone management for non-rooted 2-way VoIP capture.
+ * Reliable Android MediaRecorder AAC (.m4a) engine with VOICE_RECOGNITION-first priority
+ * (required for Android 10–16 Accessibility concurrent VoIP capture), `isClientSilenced`
+ * monitoring, and delayed Auto-Speakerphone management that never locks MODE_IN_COMMUNICATION.
  */
 class AudioCaptureEngine(private val context: Context) {
 
@@ -27,6 +28,10 @@ class AudioCaptureEngine(private val context: Context) {
     private var outputFile: File? = null
     private var startElapsedMs: Long = 0L
     private var activeSourceLabel: String = ""
+
+    @Volatile
+    var activeSourceCode: Int = -1
+        private set
 
     private var speakerToggledByUs: Boolean = false
     private var previousSpeakerState: Boolean = false
@@ -38,22 +43,14 @@ class AudioCaptureEngine(private val context: Context) {
     fun start(
         targetFile: File,
         sourcePref: AudioSourcePref,
-        autoSpeakerphone: Boolean
+        @Suppress("UNUSED_PARAMETER") autoSpeakerphone: Boolean
     ): Result<String> {
         stopSilently()
 
         targetFile.parentFile?.mkdirs()
         nonZeroFramesSeen = false
 
-        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val headsetConnected = isHeadsetOrBluetoothConnected(audioManager)
-        val shouldEnableSpeaker = autoSpeakerphone && !headsetConnected
-
-        if (shouldEnableSpeaker) {
-            enableSpeakerphoneSafely(audioManager)
-        }
-
-        val candidates = buildSourcePriority(sourcePref, shouldEnableSpeaker)
+        val candidates = buildSourcePriority(sourcePref)
         var lastError: Exception? = null
 
         for ((sourceCode, label) in candidates) {
@@ -74,6 +71,7 @@ class AudioCaptureEngine(private val context: Context) {
                 outputFile = targetFile
                 startElapsedMs = android.os.SystemClock.elapsedRealtime()
                 activeSourceLabel = label
+                activeSourceCode = sourceCode
                 return Result.success(label)
             } catch (e: Exception) {
                 lastError = e
@@ -82,14 +80,40 @@ class AudioCaptureEngine(private val context: Context) {
             }
         }
 
-        restoreSpeakerphoneSafely()
         if (targetFile.exists()) targetFile.delete()
+        activeSourceCode = -1
         return Result.failure(lastError ?: IllegalStateException("Không thể khởi tạo micro để ghi âm."))
     }
 
     /**
-     * Reads normalized 0..100 audio meter level from MediaRecorder.getMaxAmplitude().
+     * Enables phone speakerphone safely AFTER call audio routing settles (never hijacks initial VoIP setup),
+     * skipping when wired or Bluetooth headphones are connected.
      */
+    fun enableSpeakerphoneIfNeeded(autoSpeakerphone: Boolean) {
+        if (!autoSpeakerphone || speakerToggledByUs || recorder == null) return
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (isHeadsetOrBluetoothConnected(audioManager)) return
+        enableSpeakerphoneSafely(audioManager)
+    }
+
+    /**
+     * Returns true on Android 10+ (API 29+) if Android AudioPolicyService is silencing our
+     * active recording stream due to VoIP audio concurrency restrictions.
+     */
+    fun isClientSilencedByOs(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val src = activeSourceCode
+        if (src < 0 || recorder == null) return false
+        return try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val configs = am.activeRecordingConfigurations
+            val matching = configs.filter { it.clientAudioSource == src }
+            matching.isNotEmpty() && matching.all { it.isClientSilenced }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun pollAmplitudePercent(): Int {
         val mr = recorder ?: return 0
         val amp = try {
@@ -101,7 +125,6 @@ class AudioCaptureEngine(private val context: Context) {
             nonZeroFramesSeen = true
         }
         if (amp <= 0) return 0
-        // Logarithmic mapping from 1..32767 to 0..100 for comfortable human meter visuals
         val db = 20.0 * log10(amp.toDouble().coerceAtLeast(1.0))
         val norm = ((db - 20.0) / 70.0 * 100.0).toInt()
         return norm.coerceIn(2, 100)
@@ -115,6 +138,7 @@ class AudioCaptureEngine(private val context: Context) {
         val mr = recorder
         recorder = null
         outputFile = null
+        activeSourceCode = -1
 
         if (mr != null) {
             runCatching { mr.stop() }
@@ -146,6 +170,7 @@ class AudioCaptureEngine(private val context: Context) {
         }
         recorder = null
         outputFile = null
+        activeSourceCode = -1
         restoreSpeakerphoneSafely()
     }
 
@@ -158,18 +183,14 @@ class AudioCaptureEngine(private val context: Context) {
         }
     }
 
-    private fun buildSourcePriority(
-        pref: AudioSourcePref,
-        speakerEnabled: Boolean
-    ): List<Pair<Int, String>> {
+    private fun buildSourcePriority(pref: AudioSourcePref): List<Pair<Int, String>> {
         val voiceRec = MediaRecorder.AudioSource.VOICE_RECOGNITION to "Nhận diện giọng nói"
         val voiceComm = MediaRecorder.AudioSource.VOICE_COMMUNICATION to "Đàm thoại VoIP"
         val mic = MediaRecorder.AudioSource.MIC to "Micro chuẩn"
 
         return when (pref) {
-            AudioSourcePref.AUTO_OPTIMAL -> {
-                if (speakerEnabled) listOf(voiceRec, mic, voiceComm) else listOf(voiceRec, voiceComm, mic)
-            }
+            // VOICE_RECOGNITION is required first for Android 10–16 Accessibility concurrent capture
+            AudioSourcePref.AUTO_OPTIMAL -> listOf(voiceRec, mic, voiceComm)
             AudioSourcePref.VOICE_RECOGNITION -> listOf(voiceRec, mic, voiceComm)
             AudioSourcePref.VOICE_COMMUNICATION -> listOf(voiceComm, voiceRec, mic)
             AudioSourcePref.MIC -> listOf(mic, voiceRec, voiceComm)

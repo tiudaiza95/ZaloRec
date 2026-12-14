@@ -1,8 +1,8 @@
 {
-    "version":  "1.1.0",
-    "version_code":  10100,
-    "apk_url":  "https://github.com/tiudaiza95/ZaloRec/releases/download/android-v1.1.0/ZaloRec-Android-1.1.0.apk",
-    "apk_sha256":  "ea2b0260637409f0b6f8c41fac6ecc694dcce4a58c015d33c829828a09745df6",
-    "notes":  "v1.1.0: Sửa lỗi không cài được trên Android 13-16 (loại bỏ quyền Trợ năng bị Play Protect chặn, chuẩn hóa SDK 34 / minSdk 24 / ký v1+v2+v3), tự động ghi Zalo qua chế độ trực AudioMode, bổ sung tự cập nhật OTA có kiểm tra SHA-256 và đổi tên nhanh 1 chạm.",
+    "version":  "1.2.0",
+    "version_code":  10200,
+    "apk_url":  "https://github.com/tiudaiza95/ZaloRec/releases/download/android-v1.2.0/ZaloRec-Android-1.2.0.apk",
+    "apk_sha256":  "d0e83408973d8bce50e48cd52875d5360cfb6d15ea2cbe6c29f44c48b431100d",
+    "notes":  "v1.2.0: Khắc phục lỗi mất tiếng cuộc gọi và không tự dừng khi cúp máy (bỏ qua lúc đổ chuông, dùng Trợ năng + huy hiệu nổi để Android 10-16 thu rõ tiếng Zalo, tự dừng sau 3 giây khi cúp máy kể cả khi kẹt chế độ âm thanh).",
     "force_update":  false
 }

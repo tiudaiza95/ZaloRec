@@ -1,6 +1,7 @@
 package com.zalorec.android.util
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -9,6 +10,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.zalorec.android.service.ZaloCallAccessibilityService
 
 object PermissionHelper {
 
@@ -27,9 +29,29 @@ object PermissionHelper {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    fun isAccessibilityEnabled(context: Context): Boolean {
+        if (ZaloCallAccessibilityService.isServiceConnected) return true
+        val expected = ComponentName(context, ZaloCallAccessibilityService::class.java).flattenToString()
+        val shortName = "${context.packageName}/.${ZaloCallAccessibilityService::class.java.simpleName}"
+        val enabled = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ).orEmpty()
+        return enabled.split(':').any { entry ->
+            entry.equals(expected, ignoreCase = true) || entry.equals(shortName, ignoreCase = true)
+        }
+    }
+
     fun isIgnoringBatteryOptimizations(context: Context): Boolean {
         val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    fun openAccessibilitySettings(context: Context) {
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
     }
 
     fun openAppDetailsSettings(context: Context) {

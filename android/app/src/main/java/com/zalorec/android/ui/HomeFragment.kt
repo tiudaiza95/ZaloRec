@@ -50,10 +50,10 @@ class HomeFragment : Fragment() {
             if (suppressSwitchEvents) return@setOnCheckedChangeListener
             settings.autoRecordZalo = isChecked
             if (isChecked) {
-                if (PermissionHelper.hasMicPermission(ctx)) {
-                    CallRecordingService.startStandby(ctx)
-                } else {
+                if (!PermissionHelper.hasMicPermission(ctx)) {
                     (activity as? MainActivity)?.requestCorePermissions()
+                } else if (!PermissionHelper.isAccessibilityEnabled(ctx)) {
+                    CallRecordingService.startStandby(ctx)
                 }
             } else {
                 CallRecordingService.stopStandby(ctx)
@@ -68,6 +68,9 @@ class HomeFragment : Fragment() {
 
         binding.btnFixMic.setOnClickListener {
             (activity as? MainActivity)?.requestCorePermissions()
+        }
+        binding.btnFixAccessibility.setOnClickListener {
+            PermissionHelper.openAccessibilitySettings(ctx)
         }
         binding.btnFixBattery.setOnClickListener {
             PermissionHelper.openBatterySettings(ctx)
@@ -136,8 +139,8 @@ class HomeFragment : Fragment() {
         val ctx = requireContext()
         val hasMic = PermissionHelper.hasMicPermission(ctx)
         val hasNotif = PermissionHelper.hasNotificationPermission(ctx)
+        val hasAcc = PermissionHelper.isAccessibilityEnabled(ctx)
         val hasBat = PermissionHelper.isIgnoringBatteryOptimizations(ctx)
-        val standbyOn = RecordingSessionController.isStandbyActiveNow()
 
         if (!hasMic || !hasNotif) {
             binding.cardStatus.setCardBackgroundColor(ContextCompat.getColor(ctx, R.color.status_warn_bg))
@@ -146,22 +149,36 @@ class HomeFragment : Fragment() {
             binding.tvStatusDesc.text = getString(R.string.status_setup_needed_desc)
             binding.layoutMissingSteps.visibility = View.VISIBLE
             binding.btnFixMic.visibility = View.VISIBLE
+            binding.btnFixAccessibility.visibility = if (hasAcc) View.GONE else View.VISIBLE
             binding.btnFixBattery.visibility = if (hasBat) View.GONE else View.VISIBLE
-        } else if (settings.autoRecordZalo && standbyOn) {
+        } else if (!hasAcc) {
+            binding.cardStatus.setCardBackgroundColor(ContextCompat.getColor(ctx, R.color.status_warn_bg))
+            binding.tvStatusTitle.text = "Cần bật Trợ năng để thu được tiếng cuộc gọi"
+            binding.tvStatusTitle.setTextColor(ContextCompat.getColor(ctx, R.color.status_warn_fg))
+            binding.tvStatusDesc.text =
+                "Android 10–16 sẽ tắt tiếng cuộc gọi Zalo nếu chưa bật Trợ năng ZaloRec. Nếu nút gạt bị mờ xám, hãy xem hướng dẫn bên dưới."
+            binding.layoutMissingSteps.visibility = View.VISIBLE
+            binding.btnFixMic.visibility = View.GONE
+            binding.btnFixAccessibility.visibility = View.VISIBLE
+            binding.btnFixBattery.visibility = if (hasBat) View.GONE else View.VISIBLE
+        } else if (settings.autoRecordZalo) {
             binding.cardStatus.setCardBackgroundColor(ContextCompat.getColor(ctx, R.color.status_ready_bg))
-            binding.tvStatusTitle.text = getString(R.string.status_ready_title)
+            binding.tvStatusTitle.text = "Sẵn sàng tự động ghi âm Zalo"
             binding.tvStatusTitle.setTextColor(ContextCompat.getColor(ctx, R.color.status_ready_fg))
-            binding.tvStatusDesc.text = getString(R.string.status_ready_desc)
+            binding.tvStatusDesc.text =
+                "Đã bật Trợ năng thu âm đồng thời. Khi cuộc gọi Zalo bắt đầu nói chuyện, máy sẽ tự ghi rõ tiếng và tự dừng khi cúp máy."
             binding.layoutMissingSteps.visibility = if (hasBat) View.GONE else View.VISIBLE
             binding.btnFixMic.visibility = View.GONE
+            binding.btnFixAccessibility.visibility = View.GONE
             binding.btnFixBattery.visibility = if (hasBat) View.GONE else View.VISIBLE
         } else {
             binding.cardStatus.setCardBackgroundColor(ContextCompat.getColor(ctx, R.color.brand_blue_soft))
             binding.tvStatusTitle.text = getString(R.string.status_standby_paused_title)
             binding.tvStatusTitle.setTextColor(ContextCompat.getColor(ctx, R.color.brand_blue_dark))
             binding.tvStatusDesc.text = getString(R.string.status_standby_paused_desc)
-            binding.layoutMissingSteps.visibility = View.VISIBLE
+            binding.layoutMissingSteps.visibility = if (hasBat) View.GONE else View.VISIBLE
             binding.btnFixMic.visibility = View.GONE
+            binding.btnFixAccessibility.visibility = View.GONE
             binding.btnFixBattery.visibility = if (hasBat) View.GONE else View.VISIBLE
         }
     }
@@ -182,10 +199,17 @@ class HomeFragment : Fragment() {
             binding.progressLevel.visibility = View.VISIBLE
             binding.progressLevel.progress = ui.amplitudePercent
 
-            binding.tvSourceHint.text = when {
-                ui.silentWarning -> "Mẹo: Nếu loa nhỏ hoặc mất tiếng bên kia, hãy bật loa ngoài."
-                ui.bookmarkCount > 0 -> "Nguồn thu: ${ui.audioSourceLabel} • Đã đánh dấu ${ui.bookmarkCount} mốc"
-                else -> "Nguồn thu: ${ui.audioSourceLabel}"
+            if (ui.osSilencedWarning) {
+                binding.tvSourceHint.text =
+                    "⚠ Android đang tắt tiếng micro do xung đột cuộc gọi. Hãy bật Trợ năng ZaloRec và loa ngoài."
+                binding.tvSourceHint.setTextColor(ContextCompat.getColor(ctx, R.color.status_rec_red))
+            } else {
+                binding.tvSourceHint.setTextColor(ContextCompat.getColor(ctx, R.color.text_muted))
+                binding.tvSourceHint.text = when {
+                    ui.silentWarning -> "Mẹo: Nếu loa nhỏ hoặc mất tiếng bên kia, hãy bật loa ngoài."
+                    ui.bookmarkCount > 0 -> "Nguồn thu: ${ui.audioSourceLabel} • Đã đánh dấu ${ui.bookmarkCount} mốc"
+                    else -> "Nguồn thu: ${ui.audioSourceLabel}"
+                }
             }
 
             binding.btnMainRecord.text = getString(R.string.btn_stop_save)
@@ -193,8 +217,8 @@ class HomeFragment : Fragment() {
             binding.btnMainRecord.icon = ContextCompat.getDrawable(ctx, R.drawable.ic_stop)
             binding.btnBookmarkLive.visibility = View.VISIBLE
         } else {
-            binding.tvRecBadge.text = if (ui.isStandbyActive) {
-                "ĐANG TRỰC TỰ ĐỘNG GHI ZALO"
+            binding.tvRecBadge.text = if (PermissionHelper.isAccessibilityEnabled(ctx) || ui.isStandbyActive) {
+                "CHẾ ĐỘ CHỜ CUỘC GỌI ZALO"
             } else {
                 "CHẾ ĐỘ GHI THỦ CÔNG"
             }
@@ -204,6 +228,7 @@ class HomeFragment : Fragment() {
             binding.tvActiveCaller.text = "Sẵn sàng ghi âm"
             binding.tvTimer.text = "00:00:00"
             binding.progressLevel.visibility = View.GONE
+            binding.tvSourceHint.setTextColor(ContextCompat.getColor(ctx, R.color.text_muted))
             binding.tvSourceHint.text = "Hoặc bấm nút bên dưới để ghi âm ngay lập tức"
 
             binding.btnMainRecord.text = getString(R.string.btn_start_record)
@@ -228,7 +253,11 @@ class HomeFragment : Fragment() {
             val cardBinding = ItemRecordingBinding.inflate(inflater, binding.containerRecent, false)
             cardBinding.tvItemCaller.text = item.callerName
             cardBinding.tvItemMeta.text = "${item.startedAt} • ${CallTitleParser.formatDuration(item.durationSec)}"
-            cardBinding.tvItemBadges.text = item.callType.labelVi
+            cardBinding.tvItemBadges.text = if (item.silentWarning) {
+                "${item.callType.labelVi} • ⚠ Tiếng nhỏ/bị chặn"
+            } else {
+                item.callType.labelVi
+            }
             cardBinding.btnItemStar.setImageResource(
                 if (item.favorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline
             )

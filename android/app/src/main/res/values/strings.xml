@@ -7,6 +7,9 @@
     <string name="tab_library">Bản ghi</string>
     <string name="tab_settings">Cài đặt</string>
 
+    <string name="accessibility_service_label">ZaloRec — Ghi âm cuộc gọi Zalo</string>
+    <string name="accessibility_service_description">Giúp ZaloRec nhận diện khi cuộc gọi thoại hoặc video Zalo thực sự kết nối và tự động dừng khi tắt máy, cho phép thu âm đồng thời rõ tiếng trên Android 10–16. Không đọc tin nhắn hay mật khẩu.</string>
+
     <string name="notif_channel_rec_name">Ghi âm &amp; Trực cuộc gọi</string>
     <string name="notif_channel_rec_desc">Giữ ZaloRec chạy ổn định để tự động ghi cuộc gọi Zalo và hiện nút dừng nhanh.</string>
     <string name="notif_channel_prompt_name">Thông báo bản ghi &amp; cập nhật</string>

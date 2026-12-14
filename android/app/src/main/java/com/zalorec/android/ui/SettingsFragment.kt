@@ -184,10 +184,11 @@ class SettingsFragment : Fragment() {
 
         val ctx = requireContext()
         val mic = if (PermissionHelper.hasMicPermission(ctx)) "✅ Đã bật" else "❌ Chưa bật"
+        val acc = if (PermissionHelper.isAccessibilityEnabled(ctx)) "✅ Đã bật" else "❌ Chưa bật (Nên bật để không bị tắt tiếng)"
         val notif = if (PermissionHelper.hasNotificationPermission(ctx)) "✅ Đã bật" else "❌ Chưa bật"
         val bat = if (PermissionHelper.isIgnoringBatteryOptimizations(ctx)) "✅ Đã tắt tối ưu pin" else "⚠ Nên tắt tối ưu pin"
         binding.tvPermissionSummary.text =
-            "• Quyền Micro: $mic\n• Quyền Thông báo: $notif\n• Chạy nền ổn định: $bat"
+            "• Quyền Micro: $mic\n• Trợ năng thu âm Zalo: $acc\n• Quyền Thông báo: $notif\n• Chạy nền ổn định: $bat"
 
         val totalSize = RecordingRepository.formatSize(repo.totalStorageBytes())
         binding.tvAppFooter.text = "ZaloRec Android v${BuildConfig.VERSION_NAME} • Dung lượng bản ghi: $totalSize"

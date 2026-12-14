@@ -88,7 +88,7 @@ object CallTitleParser {
 
     private val RINGING_ONLY_LABELS = listOf(
         "cuoc goi den", "incoming call", "dang do chuong", "ringing", "vuot de tra loi",
-        "cham de tra loi", "dang goi..."
+        "cham de tra loi", "dang goi...", "dang ket noi", "cho phan hoi", "connecting"
     )
 
     private val CONTROL_BUTTON_LABELS = setOf(
@@ -234,9 +234,11 @@ object CallTitleParser {
             return CallDetectionResult(false, false, false, CallType.VOICE, "", "non_call_ui")
         }
 
-        // Incoming ringing state before user answers (unless audio mode is already active)
-        val isRingingSignal = plainTexts.any { p -> RINGING_ONLY_LABELS.any { hasWordPhrase(p, it) } }
-        if ((hasAnswerOrDecline || isRingingSignal) && !hasTimer && !isInCommunicationMode && distinctControls < 2) {
+        // Ringing / connecting state before call is actually answered (skip ringtone audio!)
+        val isRingingSignal = plainTexts.any { p ->
+            RINGING_ONLY_LABELS.any { hasWordPhrase(p, it) } || p == "dang goi" || p == "calling"
+        }
+        if ((hasAnswerOrDecline || isRingingSignal) && !hasTimer) {
             return CallDetectionResult(
                 isActiveCall = false,
                 isEndedSignal = false,
