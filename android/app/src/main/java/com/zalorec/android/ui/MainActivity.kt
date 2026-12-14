@@ -1,19 +1,30 @@
 package com.zalorec.android.ui
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import com.zalorec.android.BuildConfig
 import com.zalorec.android.R
+import com.zalorec.android.data.AppSettings
 import com.zalorec.android.databinding.ActivityMainBinding
 import com.zalorec.android.service.CallRecordingService
+import com.zalorec.android.service.RecordingSessionController
+import com.zalorec.android.update.AppUpdater
+import com.zalorec.android.update.UpdateCheckResult
 import com.zalorec.android.util.PermissionHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
+    private lateinit var settings: AppSettings
 
     private lateinit var homeFragment: HomeFragment
     private lateinit var libraryFragment: LibraryFragment
@@ -23,6 +34,7 @@ class MainActivity : AppCompatActivity() {
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
+        ensureStandbyIfReady()
         homeFragment.refreshAll()
         settingsFragment.refreshSummaries()
     }
@@ -32,6 +44,7 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        settings = AppSettings(this)
         CallRecordingService.ensureNotificationChannels(this)
 
         if (savedInstanceState == null) {
@@ -76,13 +89,26 @@ class MainActivity : AppCompatActivity() {
             true
         }
 
+        handleIntentTab(intent)
+
         if (!PermissionHelper.hasMicPermission(this) || !PermissionHelper.hasNotificationPermission(this)) {
             requestCorePermissions()
+        } else {
+            ensureStandbyIfReady()
         }
+
+        maybeSilentOtaCheck()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntentTab(intent)
     }
 
     override fun onResume() {
         super.onResume()
+        ensureStandbyIfReady()
         homeFragment.refreshAll()
         settingsFragment.refreshSummaries()
         if (activeFragment === libraryFragment) {
@@ -98,5 +124,44 @@ class MainActivity : AppCompatActivity() {
             }
         }
         permissionLauncher.launch(perms.toTypedArray())
+    }
+
+    private fun handleIntentTab(intent: Intent?) {
+        if (intent?.getStringExtra(EXTRA_OPEN_TAB) == "library") {
+            binding.bottomNav.selectedItemId = R.id.nav_library
+        }
+    }
+
+    private fun ensureStandbyIfReady() {
+        if (settings.autoRecordZalo &&
+            PermissionHelper.hasMicPermission(this) &&
+            !RecordingSessionController.isStandbyActiveNow() &&
+            !RecordingSessionController.isRecordingNow()
+        ) {
+            runCatching { CallRecordingService.startStandby(this) }
+        }
+    }
+
+    private fun maybeSilentOtaCheck() {
+        val now = System.currentTimeMillis()
+        if (now - settings.lastUpdateCheckMs < SIX_HOURS_MS) return
+        val manifestUrl = settings.customUpdateUrl.ifBlank { BuildConfig.DEFAULT_UPDATE_URL }
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                AppUpdater.checkForUpdate(manifestUrl, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+            }
+            if (isFinishing || isDestroyed) return@launch
+            if (res !is UpdateCheckResult.Error) {
+                settings.lastUpdateCheckMs = System.currentTimeMillis()
+            }
+            if (res is UpdateCheckResult.UpdateAvailable) {
+                UpdateDialogHelper.show(this@MainActivity, this@MainActivity, manifestUrl, res.release, res.resolvedApkUrl)
+            }
+        }
+    }
+
+    companion object {
+        const val EXTRA_OPEN_TAB = "extra_open_tab"
+        private const val SIX_HOURS_MS = 6 * 60 * 60 * 1000L
     }
 }

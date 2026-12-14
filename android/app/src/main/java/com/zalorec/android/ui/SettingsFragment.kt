@@ -8,12 +8,16 @@ import android.widget.Toast
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.zalorec.android.BuildConfig
 import com.zalorec.android.ai.GeminiAiClient
 import com.zalorec.android.data.AppSettings
 import com.zalorec.android.data.RecordingRepository
 import com.zalorec.android.databinding.FragmentSettingsBinding
 import com.zalorec.android.model.AudioSourcePref
 import com.zalorec.android.security.SecretStore
+import com.zalorec.android.service.CallRecordingService
+import com.zalorec.android.update.AppUpdater
+import com.zalorec.android.update.UpdateCheckResult
 import com.zalorec.android.util.PermissionHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -27,6 +31,7 @@ class SettingsFragment : Fragment() {
     private lateinit var settings: AppSettings
     private lateinit var secrets: SecretStore
     private lateinit var repo: RecordingRepository
+    private var suppressSwitch = false
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -53,27 +58,39 @@ class SettingsFragment : Fragment() {
     }
 
     private fun bindControls() {
-        binding.swAutoRecord.isChecked = settings.autoRecordZalo
-        binding.swAutoSpeaker.isChecked = settings.autoSpeakerphone
-        binding.swIgnoreShort.isChecked = settings.ignoreShortCalls
-        binding.swVibrate.isChecked = settings.vibrateFeedback
+        syncSwitches()
 
         binding.swAutoRecord.setOnCheckedChangeListener { _, checked ->
+            if (suppressSwitch) return@setOnCheckedChangeListener
             settings.autoRecordZalo = checked
+            val ctx = requireContext()
+            if (checked) {
+                if (PermissionHelper.hasMicPermission(ctx)) {
+                    CallRecordingService.startStandby(ctx)
+                } else {
+                    (activity as? MainActivity)?.requestCorePermissions()
+                }
+            } else {
+                CallRecordingService.stopStandby(ctx)
+            }
         }
         binding.swAutoSpeaker.setOnCheckedChangeListener { _, checked ->
+            if (suppressSwitch) return@setOnCheckedChangeListener
             settings.autoSpeakerphone = checked
         }
         binding.swIgnoreShort.setOnCheckedChangeListener { _, checked ->
+            if (suppressSwitch) return@setOnCheckedChangeListener
             settings.ignoreShortCalls = checked
         }
         binding.swVibrate.setOnCheckedChangeListener { _, checked ->
+            if (suppressSwitch) return@setOnCheckedChangeListener
             settings.vibrateFeedback = checked
         }
 
         binding.btnAudioSource.setOnClickListener { pickAudioSource() }
         binding.btnRetention.setOnClickListener { pickRetentionDays() }
         binding.btnShowSetupGuide.setOnClickListener { SetupGuideDialog.show(requireContext()) }
+        binding.btnCheckUpdate.setOnClickListener { checkForUpdatesNow() }
 
         val savedKey = secrets.loadGeminiApiKey()
         if (savedKey.isNotEmpty()) {
@@ -120,21 +137,60 @@ class SettingsFragment : Fragment() {
         }
     }
 
+    private fun checkForUpdatesNow() {
+        val act = activity ?: return
+        val manifestUrl = settings.customUpdateUrl.ifBlank { BuildConfig.DEFAULT_UPDATE_URL }
+        binding.btnCheckUpdate.isEnabled = false
+        binding.tvUpdateCheckStatus.text = "Đang kiểm tra bản mới..."
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                AppUpdater.checkForUpdate(manifestUrl, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+            }
+            if (!isAdded || _binding == null) return@launch
+            binding.btnCheckUpdate.isEnabled = true
+            settings.lastUpdateCheckMs = System.currentTimeMillis()
+
+            when (result) {
+                is UpdateCheckResult.UpToDate -> {
+                    binding.tvUpdateCheckStatus.text = "Bạn đang dùng phiên bản mới nhất v${result.currentVersion}."
+                }
+                is UpdateCheckResult.UpdateAvailable -> {
+                    binding.tvUpdateCheckStatus.text = "Có phiên bản mới v${result.release.version}!"
+                    UpdateDialogHelper.show(act, viewLifecycleOwner, manifestUrl, result.release, result.resolvedApkUrl)
+                }
+                is UpdateCheckResult.Error -> {
+                    binding.tvUpdateCheckStatus.text = result.message
+                }
+            }
+        }
+    }
+
+    private fun syncSwitches() {
+        suppressSwitch = true
+        binding.swAutoRecord.isChecked = settings.autoRecordZalo
+        binding.swAutoSpeaker.isChecked = settings.autoSpeakerphone
+        binding.swIgnoreShort.isChecked = settings.ignoreShortCalls
+        binding.swVibrate.isChecked = settings.vibrateFeedback
+        suppressSwitch = false
+    }
+
     fun refreshSummaries() {
         if (!isAdded || _binding == null) return
-        binding.swAutoSpeaker.isChecked = settings.autoSpeakerphone
+        syncSwitches()
         binding.btnAudioSource.text = "Nguồn thu âm: ${settings.audioSourcePref.labelVi}"
         binding.btnRetention.text = "Tự dọn bản ghi cũ: ${formatRetention(settings.retentionDays)}"
+        binding.tvCurrentVersionInfo.text = "Phiên bản hiện tại: v${BuildConfig.VERSION_NAME} (Mã ${BuildConfig.VERSION_CODE})"
 
         val ctx = requireContext()
         val mic = if (PermissionHelper.hasMicPermission(ctx)) "✅ Đã bật" else "❌ Chưa bật"
-        val acc = if (PermissionHelper.isAccessibilityEnabled(ctx)) "✅ Đã bật" else "❌ Chưa bật"
+        val notif = if (PermissionHelper.hasNotificationPermission(ctx)) "✅ Đã bật" else "❌ Chưa bật"
         val bat = if (PermissionHelper.isIgnoringBatteryOptimizations(ctx)) "✅ Đã tắt tối ưu pin" else "⚠ Nên tắt tối ưu pin"
         binding.tvPermissionSummary.text =
-            "• Quyền Micro: $mic\n• Tự nhận diện Zalo: $acc\n• Chạy nền ổn định: $bat"
+            "• Quyền Micro: $mic\n• Quyền Thông báo: $notif\n• Chạy nền ổn định: $bat"
 
         val totalSize = RecordingRepository.formatSize(repo.totalStorageBytes())
-        binding.tvAppFooter.text = "ZaloRec Android v1.0.0 • Dung lượng bản ghi: $totalSize"
+        binding.tvAppFooter.text = "ZaloRec Android v${BuildConfig.VERSION_NAME} • Dung lượng bản ghi: $totalSize"
     }
 
     private fun pickAudioSource() {

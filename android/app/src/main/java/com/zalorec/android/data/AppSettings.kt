@@ -42,6 +42,14 @@ class AppSettings(context: Context) {
         get() = prefs.getInt(KEY_RETENTION_DAYS, 0)
         set(value) = prefs.edit().putInt(KEY_RETENTION_DAYS, value.coerceAtLeast(0)).apply()
 
+    var lastUpdateCheckMs: Long
+        get() = prefs.getLong(KEY_LAST_UPDATE_CHECK_MS, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_MS, value.coerceAtLeast(0L)).apply()
+
+    var customUpdateUrl: String
+        get() = prefs.getString(KEY_CUSTOM_UPDATE_URL, "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString(KEY_CUSTOM_UPDATE_URL, value.trim()).apply()
+
     companion object {
         private const val PREFS_NAME = "zalorec_settings"
         private const val KEY_AUTO_RECORD = "auto_record_zalo"
@@ -51,5 +59,7 @@ class AppSettings(context: Context) {
         private const val KEY_VIBRATE = "vibrate_feedback"
         private const val KEY_AUDIO_SOURCE = "audio_source_pref"
         private const val KEY_RETENTION_DAYS = "retention_days"
+        private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
+        private const val KEY_CUSTOM_UPDATE_URL = "custom_update_url"
     }
 }

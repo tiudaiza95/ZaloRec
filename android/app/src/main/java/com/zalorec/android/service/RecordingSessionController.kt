@@ -19,6 +19,7 @@ import com.zalorec.android.util.CallTitleParser
 import java.io.File
 
 data class RecordingUiState(
+    val isStandbyActive: Boolean = false,
     val isRecording: Boolean = false,
     val isAutomatic: Boolean = false,
     val callerName: String = "",
@@ -28,14 +29,13 @@ data class RecordingUiState(
     val bookmarkCount: Int = 0,
     val audioSourceLabel: String = "",
     val silentWarning: Boolean = false,
-    val statusNote: String = "",
     val lastSavedItem: RecordingItem? = null,
     val lastSavedNotice: String = "",
     val errorNotice: String = ""
 )
 
 /**
- * Application-wide thread-safe coordinator for active call recording state,
+ * Application-wide thread-safe coordinator for standby state, active call recording,
  * live timer/meter updates, bookmarks, short-call filtering, and repository persistence.
  */
 object RecordingSessionController {
@@ -49,6 +49,7 @@ object RecordingSessionController {
     private var engine: AudioCaptureEngine? = null
     private var appContext: Context? = null
 
+    private var standbyFlag: Boolean = false
     private var activeFile: File? = null
     private var isAutomaticSession: Boolean = false
     private var activeCallerName: String = ""
@@ -76,11 +77,11 @@ object RecordingSessionController {
                         zeroMeterTicks = 0
                         silentWarningTriggered = false
                     }
-                    // After ~6 seconds of pure zero amplitude, show gentle hint about speakerphone / audio source
                     if (elapsed >= 6L && zeroMeterTicks >= 24) {
                         silentWarningTriggered = true
                     }
                     snapshot = RecordingUiState(
+                        isStandbyActive = standbyFlag,
                         isRecording = true,
                         isAutomatic = isAutomaticSession,
                         callerName = activeCallerName,
@@ -104,6 +105,16 @@ object RecordingSessionController {
     fun isRecordingNow(): Boolean = synchronized(lock) { engine?.isRunning == true }
 
     fun isAutomaticNow(): Boolean = synchronized(lock) { engine?.isRunning == true && isAutomaticSession }
+
+    fun isStandbyActiveNow(): Boolean = synchronized(lock) { standbyFlag }
+
+    fun setStandbyActive(active: Boolean) {
+        synchronized(lock) {
+            standbyFlag = active
+            val cur = _state.value ?: RecordingUiState()
+            _state.postValue(cur.copy(isStandbyActive = active))
+        }
+    }
 
     fun setOnTickCallback(callback: ((RecordingUiState) -> Unit)?) {
         tickCallback = callback
@@ -138,6 +149,7 @@ object RecordingSessionController {
                 val err = started.exceptionOrNull()?.message ?: "Không thể ghi âm lúc này."
                 _state.postValue(
                     (_state.value ?: RecordingUiState()).copy(
+                        isStandbyActive = standbyFlag,
                         isRecording = false,
                         errorNotice = err
                     )
@@ -162,6 +174,7 @@ object RecordingSessionController {
 
             _state.postValue(
                 RecordingUiState(
+                    isStandbyActive = standbyFlag,
                     isRecording = true,
                     isAutomatic = automatic,
                     callerName = resolvedCaller,
@@ -176,25 +189,6 @@ object RecordingSessionController {
             mainHandler.removeCallbacks(tickerRunnable)
             mainHandler.postDelayed(tickerRunnable, 250L)
             return Result.success(activeSourceLabel)
-        }
-    }
-
-    fun updateLiveCallInfo(newCallerName: String, newCallType: CallType) {
-        synchronized(lock) {
-            if (engine?.isRunning != true) return
-            var changed = false
-            if (CallTitleParser.isBetterCallerName(activeCallerName, newCallerName)) {
-                activeCallerName = newCallerName.trim()
-                changed = true
-            }
-            if (newCallType.isVideo && (!activeCallType.isVideo || newCallType == CallType.GROUP_VIDEO)) {
-                activeCallType = newCallType
-                changed = true
-            }
-            if (changed) {
-                val cur = _state.value ?: RecordingUiState()
-                _state.postValue(cur.copy(callerName = activeCallerName, callType = activeCallType))
-            }
         }
     }
 
@@ -224,6 +218,7 @@ object RecordingSessionController {
         val endMs: Long
         val bookmarksCopy: List<TimestampMark>
         val hadSilentWarning: Boolean
+        val keepStandby: Boolean
 
         synchronized(lock) {
             mainHandler.removeCallbacks(tickerRunnable)
@@ -236,6 +231,7 @@ object RecordingSessionController {
             endMs = System.currentTimeMillis()
             bookmarksCopy = liveBookmarks.toList()
             hadSilentWarning = silentWarningTriggered
+            keepStandby = standbyFlag
             activeFile = null
             liveBookmarks.clear()
             captureResult = eng.stop()
@@ -248,6 +244,7 @@ object RecordingSessionController {
         if (captureResult == null) {
             _state.postValue(
                 RecordingUiState(
+                    isStandbyActive = keepStandby,
                     isRecording = false,
                     lastSavedNotice = "Cuộc gọi quá ngắn hoặc chưa có âm thanh."
                 )
@@ -255,11 +252,11 @@ object RecordingSessionController {
             return null
         }
 
-        // Ignore brief missed/rejected calls when recording automatically
         if (wasAuto && settings.ignoreShortCalls && captureResult.durationSec < settings.minCallSeconds) {
             runCatching { captureResult.file.delete() }
             _state.postValue(
                 RecordingUiState(
+                    isStandbyActive = keepStandby,
                     isRecording = false,
                     lastSavedNotice = "Đã bỏ qua cuộc gọi ngắn dưới ${settings.minCallSeconds} giây."
                 )
@@ -267,18 +264,8 @@ object RecordingSessionController {
             return null
         }
 
-        // Rename output file cleanly if caller name improved mid-call
-        val expectedStem = CallTitleParser.buildRecordingStem(finalCaller, startMs)
-        var savedFile = captureResult.file
-        if (!savedFile.nameWithoutExtension.startsWith(expectedStem)) {
-            val betterFile = repo.uniqueAudioFile(finalCaller, startMs, "m4a")
-            if (savedFile.renameTo(betterFile)) {
-                savedFile = betterFile
-            }
-        }
-
         val item = repo.saveNewRecordingMetadata(
-            audioFile = savedFile,
+            audioFile = captureResult.file,
             callerName = finalCaller,
             callType = finalType,
             startedAtMs = startMs,
@@ -295,6 +282,7 @@ object RecordingSessionController {
 
         _state.postValue(
             RecordingUiState(
+                isStandbyActive = keepStandby,
                 isRecording = false,
                 lastSavedItem = item,
                 lastSavedNotice = "Đã lưu: ${item.callerName} (${CallTitleParser.formatDuration(item.durationSec)})"
@@ -315,10 +303,15 @@ object RecordingSessionController {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
                 vm.defaultVibrator.vibrate(VibrationEffect.createOneShot(70L, VibrationEffect.DEFAULT_AMPLITUDE))
-            } else {
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 @Suppress("DEPRECATION")
                 val v = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
                 v.vibrate(VibrationEffect.createOneShot(70L, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                val v = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                @Suppress("DEPRECATION")
+                v.vibrate(70L)
             }
         } catch (_: Exception) {
         }

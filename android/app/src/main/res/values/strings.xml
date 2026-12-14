@@ -7,18 +7,17 @@
     <string name="tab_library">Bản ghi</string>
     <string name="tab_settings">Cài đặt</string>
 
-    <string name="accessibility_service_label">ZaloRec — Tự động nhận diện cuộc gọi Zalo</string>
-    <string name="accessibility_service_description">Giúp ZaloRec tự động phát hiện khi có cuộc gọi thoại hoặc video Zalo bắt đầu và kết thúc để ghi âm và tự động dừng, hoàn toàn không đọc tin nhắn hay mật khẩu của bạn.</string>
+    <string name="notif_channel_rec_name">Ghi âm &amp; Trực cuộc gọi</string>
+    <string name="notif_channel_rec_desc">Giữ ZaloRec chạy ổn định để tự động ghi cuộc gọi Zalo và hiện nút dừng nhanh.</string>
+    <string name="notif_channel_prompt_name">Thông báo bản ghi &amp; cập nhật</string>
+    <string name="notif_channel_prompt_desc">Báo khi cuộc gọi đã được lưu xong.</string>
 
-    <string name="notif_channel_rec_name">Ghi âm cuộc gọi</string>
-    <string name="notif_channel_rec_desc">Hiển thị trạng thái đang ghi âm để hệ thống không tắt ứng dụng.</string>
-    <string name="notif_channel_prompt_name">Nhắc ghi âm cuộc gọi Zalo</string>
-    <string name="notif_channel_prompt_desc">Hiện nút chạm 1 lần để bắt đầu ghi âm khi phát hiện cuộc gọi Zalo.</string>
-
-    <string name="status_ready_title">Sẵn sàng tự động ghi âm Zalo</string>
-    <string name="status_ready_desc">Khi có cuộc gọi thoại hoặc video Zalo, máy sẽ tự ghi âm và lưu lại.</string>
-    <string name="status_setup_needed_title">Cần bật thêm quyền để tự ghi Zalo</string>
-    <string name="status_setup_needed_desc">Làm theo các bước đơn giản bên dưới để máy tự động ghi âm khi có cuộc gọi Zalo.</string>
+    <string name="status_ready_title">Đang trực tự động ghi âm Zalo</string>
+    <string name="status_ready_desc">Mỗi khi có cuộc gọi thoại hoặc video Zalo, ứng dụng sẽ tự ghi âm và lưu lại.</string>
+    <string name="status_standby_paused_title">Đã cấp quyền ghi âm</string>
+    <string name="status_standby_paused_desc">Bật chế độ trực bên dưới để tự động ghi cuộc gọi Zalo, hoặc bấm nút lớn để ghi ngay.</string>
+    <string name="status_setup_needed_title">Cần cho phép quyền Micro để ghi âm</string>
+    <string name="status_setup_needed_desc">Chỉ cần chạm 1 lần vào nút bên dưới và chọn Cho phép.</string>
 
     <string name="btn_start_record">BẮT ĐẦU GHI ÂM</string>
     <string name="btn_stop_save">DỪNG &amp; LƯU</string>

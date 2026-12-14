@@ -380,31 +380,17 @@ class PlayerBottomSheetDialog : BottomSheetDialogFragment() {
     private fun promptRename() {
         val item = currentItem ?: return
         val ctx = requireContext()
-        val input = EditText(ctx).apply {
-            setText(item.callerName)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
-            textSize = 18f
-            setPadding(40, 24, 40, 24)
+        RenameCallerDialog.show(ctx, item.callerName) { newName ->
+            val wasPlaying = mediaPlayer?.isPlaying == true
+            mediaPlayer?.release()
+            mediaPlayer = null
+            val updated = repo.renameRecording(item, newName)
+            currentItem = updated
+            bindItemDetails(updated)
+            setupMediaPlayer(updated)
+            if (!wasPlaying) updatePlayButton(false)
+            onLibraryMutated?.invoke()
         }
-        MaterialAlertDialogBuilder(ctx)
-            .setTitle("Đổi tên người gọi")
-            .setView(input)
-            .setPositiveButton("Lưu tên mới") { _, _ ->
-                val newName = input.text?.toString()?.trim().orEmpty()
-                if (newName.isNotEmpty()) {
-                    val wasPlaying = mediaPlayer?.isPlaying == true
-                    mediaPlayer?.release()
-                    mediaPlayer = null
-                    val updated = repo.renameRecording(item, newName)
-                    currentItem = updated
-                    bindItemDetails(updated)
-                    setupMediaPlayer(updated)
-                    if (!wasPlaying) updatePlayButton(false)
-                    onLibraryMutated?.invoke()
-                }
-            }
-            .setNegativeButton("Hủy", null)
-            .show()
     }
 
     private fun confirmDelete() {

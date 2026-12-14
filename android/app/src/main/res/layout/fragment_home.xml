@@ -12,7 +12,7 @@
         android:orientation="vertical"
         android:padding="16dp">
 
-        <!-- Status / Setup Readiness Card -->
+        <!-- Status / Auto-Standby Card -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/cardStatus"
             android:layout_width="match_parent"
@@ -62,17 +62,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginBottom="8dp"
                         android:backgroundTint="@color/brand_blue"
-                        android:text="1. Cho phép Ghi âm (Micro)"
-                        android:textColor="@android:color/white" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnFixAccessibility"
-                        style="@style/ZaloRec.BigButton"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="8dp"
-                        android:backgroundTint="@color/brand_blue"
-                        android:text="2. Bật Tự nhận diện cuộc gọi Zalo"
+                        android:text="1. Bật quyền Micro &amp; Thông báo"
                         android:textColor="@android:color/white" />
 
                     <com.google.android.material.button.MaterialButton
@@ -81,7 +71,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginBottom="8dp"
-                        android:text="3. Cho phép chạy nền không tắt"
+                        android:text="Giúp máy không tự tắt ZaloRec (Pin)"
                         android:textColor="@color/brand_blue_dark" />
 
                     <com.google.android.material.button.MaterialButton
@@ -89,7 +79,7 @@
                         style="@style/ZaloRec.OutlinedButton"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Xem hướng dẫn chi tiết (máy mới)"
+                        android:text="Xem hướng dẫn nhanh"
                         android:textColor="@color/text_primary" />
                 </LinearLayout>
             </LinearLayout>
@@ -198,10 +188,19 @@
                     app:iconTint="@color/brand_blue_dark" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchHomeSpeaker"
+                    android:id="@+id/switchHomeAuto"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="16dp"
+                    android:text="Trực tự động ghi cuộc gọi Zalo\n(Tự bắt đầu ghi khi vào cuộc gọi Zalo)"
+                    android:textColor="@color/text_primary"
+                    android:textSize="16sp" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchHomeSpeaker"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
                     android:text="Tự bật loa ngoài khi gọi Zalo\n(Giúp thu rõ tiếng cả 2 bên)"
                     android:textColor="@color/text_primary"
                     android:textSize="16sp" />

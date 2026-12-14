@@ -27,6 +27,7 @@ class HomeFragment : Fragment() {
 
     private lateinit var settings: AppSettings
     private lateinit var repo: RecordingRepository
+    private var suppressSwitchEvents = false
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -43,19 +44,33 @@ class HomeFragment : Fragment() {
         settings = AppSettings(ctx)
         repo = RecordingRepository.defaultFor(ctx)
 
-        binding.switchHomeSpeaker.isChecked = settings.autoSpeakerphone
+        syncSwitches()
+
+        binding.switchHomeAuto.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressSwitchEvents) return@setOnCheckedChangeListener
+            settings.autoRecordZalo = isChecked
+            if (isChecked) {
+                if (PermissionHelper.hasMicPermission(ctx)) {
+                    CallRecordingService.startStandby(ctx)
+                } else {
+                    (activity as? MainActivity)?.requestCorePermissions()
+                }
+            } else {
+                CallRecordingService.stopStandby(ctx)
+            }
+            refreshPermissionCard()
+        }
+
         binding.switchHomeSpeaker.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressSwitchEvents) return@setOnCheckedChangeListener
             settings.autoSpeakerphone = isChecked
         }
 
         binding.btnFixMic.setOnClickListener {
             (activity as? MainActivity)?.requestCorePermissions()
         }
-        binding.btnFixAccessibility.setOnClickListener {
-            PermissionHelper.openAccessibilitySettings(ctx)
-        }
         binding.btnFixBattery.setOnClickListener {
-            PermissionHelper.requestIgnoreBatteryOptimizations(ctx)
+            PermissionHelper.openBatterySettings(ctx)
         }
         binding.btnOpenGuide.setOnClickListener {
             SetupGuideDialog.show(ctx)
@@ -63,7 +78,7 @@ class HomeFragment : Fragment() {
 
         binding.btnMainRecord.setOnClickListener {
             if (RecordingSessionController.isRecordingNow()) {
-                CallRecordingService.stopEverything(ctx)
+                CallRecordingService.stopActiveRecording(ctx)
             } else {
                 if (!PermissionHelper.hasMicPermission(ctx)) {
                     (activity as? MainActivity)?.requestCorePermissions()
@@ -85,6 +100,7 @@ class HomeFragment : Fragment() {
 
         RecordingSessionController.state.observe(viewLifecycleOwner) { ui ->
             renderRecorderState(ui)
+            refreshPermissionCard()
             if (ui.lastSavedNotice.isNotBlank()) {
                 Toast.makeText(ctx, ui.lastSavedNotice, Toast.LENGTH_LONG).show()
                 RecordingSessionController.clearNotices()
@@ -98,42 +114,54 @@ class HomeFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        if (isAdded && _binding != null) {
-            binding.switchHomeSpeaker.isChecked = settings.autoSpeakerphone
-            refreshPermissionCard()
-            refreshRecentList()
-        }
+        refreshAll()
     }
 
     fun refreshAll() {
         if (!isAdded || _binding == null) return
-        binding.switchHomeSpeaker.isChecked = settings.autoSpeakerphone
+        syncSwitches()
         refreshPermissionCard()
         refreshRecentList()
     }
 
+    private fun syncSwitches() {
+        suppressSwitchEvents = true
+        binding.switchHomeAuto.isChecked = settings.autoRecordZalo
+        binding.switchHomeSpeaker.isChecked = settings.autoSpeakerphone
+        suppressSwitchEvents = false
+    }
+
     private fun refreshPermissionCard() {
+        if (!isAdded || _binding == null) return
         val ctx = requireContext()
         val hasMic = PermissionHelper.hasMicPermission(ctx)
         val hasNotif = PermissionHelper.hasNotificationPermission(ctx)
-        val hasAcc = PermissionHelper.isAccessibilityEnabled(ctx)
         val hasBat = PermissionHelper.isIgnoringBatteryOptimizations(ctx)
+        val standbyOn = RecordingSessionController.isStandbyActiveNow()
 
-        if (hasMic && hasNotif && hasAcc && hasBat) {
-            binding.cardStatus.setCardBackgroundColor(ContextCompat.getColor(ctx, R.color.status_ready_bg))
-            binding.tvStatusTitle.text = getString(R.string.status_ready_title)
-            binding.tvStatusTitle.setTextColor(ContextCompat.getColor(ctx, R.color.status_ready_fg))
-            binding.tvStatusDesc.text = getString(R.string.status_ready_desc)
-            binding.layoutMissingSteps.visibility = View.GONE
-        } else {
+        if (!hasMic || !hasNotif) {
             binding.cardStatus.setCardBackgroundColor(ContextCompat.getColor(ctx, R.color.status_warn_bg))
             binding.tvStatusTitle.text = getString(R.string.status_setup_needed_title)
             binding.tvStatusTitle.setTextColor(ContextCompat.getColor(ctx, R.color.status_warn_fg))
             binding.tvStatusDesc.text = getString(R.string.status_setup_needed_desc)
             binding.layoutMissingSteps.visibility = View.VISIBLE
-
-            binding.btnFixMic.visibility = if (hasMic && hasNotif) View.GONE else View.VISIBLE
-            binding.btnFixAccessibility.visibility = if (hasAcc) View.GONE else View.VISIBLE
+            binding.btnFixMic.visibility = View.VISIBLE
+            binding.btnFixBattery.visibility = if (hasBat) View.GONE else View.VISIBLE
+        } else if (settings.autoRecordZalo && standbyOn) {
+            binding.cardStatus.setCardBackgroundColor(ContextCompat.getColor(ctx, R.color.status_ready_bg))
+            binding.tvStatusTitle.text = getString(R.string.status_ready_title)
+            binding.tvStatusTitle.setTextColor(ContextCompat.getColor(ctx, R.color.status_ready_fg))
+            binding.tvStatusDesc.text = getString(R.string.status_ready_desc)
+            binding.layoutMissingSteps.visibility = if (hasBat) View.GONE else View.VISIBLE
+            binding.btnFixMic.visibility = View.GONE
+            binding.btnFixBattery.visibility = if (hasBat) View.GONE else View.VISIBLE
+        } else {
+            binding.cardStatus.setCardBackgroundColor(ContextCompat.getColor(ctx, R.color.brand_blue_soft))
+            binding.tvStatusTitle.text = getString(R.string.status_standby_paused_title)
+            binding.tvStatusTitle.setTextColor(ContextCompat.getColor(ctx, R.color.brand_blue_dark))
+            binding.tvStatusDesc.text = getString(R.string.status_standby_paused_desc)
+            binding.layoutMissingSteps.visibility = View.VISIBLE
+            binding.btnFixMic.visibility = View.GONE
             binding.btnFixBattery.visibility = if (hasBat) View.GONE else View.VISIBLE
         }
     }
@@ -165,7 +193,11 @@ class HomeFragment : Fragment() {
             binding.btnMainRecord.icon = ContextCompat.getDrawable(ctx, R.drawable.ic_stop)
             binding.btnBookmarkLive.visibility = View.VISIBLE
         } else {
-            binding.tvRecBadge.text = "CHẾ ĐỘ CHỜ CUỘC GỌI ZALO"
+            binding.tvRecBadge.text = if (ui.isStandbyActive) {
+                "ĐANG TRỰC TỰ ĐỘNG GHI ZALO"
+            } else {
+                "CHẾ ĐỘ GHI THỦ CÔNG"
+            }
             binding.tvRecBadge.setBackgroundColor(ContextCompat.getColor(ctx, R.color.brand_blue_soft))
             binding.tvRecBadge.setTextColor(ContextCompat.getColor(ctx, R.color.brand_blue_dark))
 

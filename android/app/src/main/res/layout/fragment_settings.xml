@@ -38,7 +38,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:text="Tự động ghi cuộc gọi Zalo\nTự bật khi có cuộc gọi thoại hoặc video Zalo"
+                    android:text="Trực tự động ghi cuộc gọi Zalo\nTự ghi khi có cuộc gọi thoại hoặc video Zalo"
                     android:textSize="16sp" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
@@ -85,6 +85,7 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
+        <!-- OTA Update Card (TienLenCute style) -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -103,7 +104,59 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Cài đặt quyền cho máy mới"
+                    android:text="Cập nhật phần mềm tự động (OTA)"
+                    android:textColor="@color/text_primary"
+                    android:textSize="18sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvCurrentVersionInfo"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Phiên bản hiện tại: v1.1.0"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="15sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnCheckUpdate"
+                    style="@style/ZaloRec.BigButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:backgroundTint="@color/share_green"
+                    android:text="Kiểm tra bản cập nhật mới"
+                    android:textColor="@android:color/white" />
+
+                <TextView
+                    android:id="@+id/tvUpdateCheckStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:textColor="@color/text_muted"
+                    android:textSize="14sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            app:cardBackgroundColor="@color/bg_card"
+            app:cardCornerRadius="18dp"
+            app:strokeColor="@color/border_card"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Quyền hệ thống &amp; Hướng dẫn"
                     android:textColor="@color/text_primary"
                     android:textSize="18sp"
                     android:textStyle="bold" />
@@ -119,13 +172,11 @@
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnShowSetupGuide"
-                    style="@style/ZaloRec.BigButton"
+                    style="@style/ZaloRec.OutlinedButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:backgroundTint="@color/brand_blue"
-                    android:text="Mở hướng dẫn từng bước"
-                    android:textColor="@android:color/white" />
+                    android:text="Mở hướng dẫn sử dụng nhanh" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -219,7 +270,7 @@
             android:layout_marginTop="16dp"
             android:gravity="center"
             android:paddingBottom="16dp"
-            android:text="ZaloRec Android v1.0.0 • Lưu trữ hoàn toàn riêng tư trên máy"
+            android:text="ZaloRec Android • Lưu trữ hoàn toàn riêng tư trên máy"
             android:textColor="@color/text_muted"
             android:textSize="13sp" />
     </LinearLayout>

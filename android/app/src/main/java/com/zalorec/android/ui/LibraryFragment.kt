@@ -140,25 +140,10 @@ class LibraryFragment : Fragment() {
     }
 
     private fun promptRename(item: RecordingItem) {
-        val ctx = requireContext()
-        val input = EditText(ctx).apply {
-            setText(item.callerName)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
-            textSize = 18f
-            setPadding(40, 24, 40, 24)
+        RenameCallerDialog.show(requireContext(), item.callerName) { newName ->
+            repo.renameRecording(item, newName)
+            reloadRecordings()
         }
-        MaterialAlertDialogBuilder(ctx)
-            .setTitle("Đổi tên người gọi")
-            .setView(input)
-            .setPositiveButton("Lưu tên mới") { _, _ ->
-                val newName = input.text?.toString()?.trim().orEmpty()
-                if (newName.isNotEmpty()) {
-                    repo.renameRecording(item, newName)
-                    reloadRecordings()
-                }
-            }
-            .setNegativeButton("Hủy", null)
-            .show()
     }
 
     private fun confirmDelete(item: RecordingItem) {
