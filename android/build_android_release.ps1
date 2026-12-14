@@ -119,7 +119,7 @@ $versionObj = [ordered]@{
     version_code = $versionCode
     apk_url      = "https://github.com/tiudaiza95/ZaloRec/releases/download/android-v$versionName/ZaloRec-Android-$versionName.apk"
     apk_sha256   = $sha256
-    notes        = "v$($versionName): Khắc phục lỗi mất tiếng cuộc gọi và không tự dừng khi cúp máy (bỏ qua lúc đổ chuông, dùng Trợ năng + huy hiệu nổi để Android 10-16 thu rõ tiếng Zalo, tự dừng sau 3 giây khi cúp máy kể cả khi kẹt chế độ âm thanh)."
+    notes        = "v$($versionName): Sửa lỗi chống crash Android 14-16 khi chạy nền, chặn tự ghi lại sau khi bấm Dừng thủ công, bảo toàn đoạn ghi trước khi khôi phục luồng im lặng, huy hiệu nổi không chặn cảm ứng, cảnh báo Bluetooth và gia cố Keystore/OTA."
     force_update = $false
 }
 $jsonOut = $versionObj | ConvertTo-Json -Depth 4

@@ -145,7 +145,11 @@ class SettingsFragment : Fragment() {
 
         viewLifecycleOwner.lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                AppUpdater.checkForUpdate(manifestUrl, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+                val check = AppUpdater.checkForUpdate(manifestUrl, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+                if (check is UpdateCheckResult.UpToDate) {
+                    runCatching { AppUpdater.cleanupStaleUpdates(act.applicationContext) }
+                }
+                check
             }
             if (!isAdded || _binding == null) return@launch
             binding.btnCheckUpdate.isEnabled = true

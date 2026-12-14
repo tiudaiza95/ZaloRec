@@ -203,6 +203,13 @@ class HomeFragment : Fragment() {
                 binding.tvSourceHint.text =
                     "⚠ Android đang tắt tiếng micro do xung đột cuộc gọi. Hãy bật Trợ năng ZaloRec và loa ngoài."
                 binding.tvSourceHint.setTextColor(ContextCompat.getColor(ctx, R.color.status_rec_red))
+            } else if (ui.bluetoothWarning) {
+                binding.tvSourceHint.setTextColor(ContextCompat.getColor(ctx, R.color.status_warn_fg))
+                binding.tvSourceHint.text = if (ui.bookmarkCount > 0) {
+                    "🎧 Đang dùng tai nghe Bluetooth — có thể chỉ thu rõ giọng phía máy mình • ${ui.bookmarkCount} mốc"
+                } else {
+                    "🎧 Đang dùng tai nghe Bluetooth — có thể chỉ thu rõ giọng phía máy mình."
+                }
             } else {
                 binding.tvSourceHint.setTextColor(ContextCompat.getColor(ctx, R.color.text_muted))
                 binding.tvSourceHint.text = when {

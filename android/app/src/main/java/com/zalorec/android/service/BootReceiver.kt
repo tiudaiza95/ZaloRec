@@ -5,7 +5,13 @@ import android.content.Context
 import android.content.Intent
 import com.zalorec.android.data.AppSettings
 import com.zalorec.android.data.RecordingRepository
+import com.zalorec.android.update.AppUpdater
 
+/**
+ * Handles BOOT_COMPLETED and MY_PACKAGE_REPLACED safely on Android 14–16 (API 34+):
+ * intentionally avoids starting microphone/specialUse ForegroundServices from background boot;
+ * ready state syncs automatically when ZaloCallAccessibilityService connects or app opens.
+ */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
@@ -17,6 +23,7 @@ class BootReceiver : BroadcastReceiver() {
                     RecordingRepository.defaultFor(context).cleanupExpired(retention)
                 }
             }
+            runCatching { AppUpdater.cleanupStaleUpdates(context) }
         }
     }
 }

@@ -70,4 +70,62 @@ class AppUpdaterTest {
         assertFalse(AppUpdater.isValidSha256(file, "0".repeat(64)))
         assertFalse(AppUpdater.isValidSha256(file, "too-short"))
     }
+
+    @Test
+    fun redirectValidationAllowsGitHubReleaseHopsAndBlocksEvilOrWildcardRedirects() {
+        val manifest = "https://raw.githubusercontent.com/tiudaiza95/ZaloRec/main/android/version.json"
+        val releaseDownload = "https://github.com/tiudaiza95/ZaloRec/releases/download/android-v1.2.1/ZaloRec-Android-1.2.1.apk"
+
+        assertEquals(
+            "https://release-assets.githubusercontent.com/github-production-release-asset/12345.apk",
+            AppUpdater.resolveAndValidateRedirectHop(
+                manifest,
+                releaseDownload,
+                "https://release-assets.githubusercontent.com/github-production-release-asset/12345.apk"
+            )
+        )
+        assertEquals(
+            "https://objects.githubusercontent.com/github-production-release-asset/12345.apk?token=abc",
+            AppUpdater.resolveAndValidateRedirectHop(
+                manifest,
+                "https://release-assets.githubusercontent.com/step1",
+                "https://objects.githubusercontent.com/github-production-release-asset/12345.apk?token=abc"
+            )
+        )
+        assertEquals(
+            "http://192.168.1.50:8080/files/update.apk",
+            AppUpdater.resolveAndValidateRedirectHop(
+                "http://192.168.1.50:8080/version.json",
+                "http://192.168.1.50:8080/version.json",
+                "/files/update.apk"
+            )
+        )
+
+        assertNull(AppUpdater.resolveAndValidateRedirectHop(manifest, releaseDownload, "https://evil.example.com/pwn.apk"))
+        assertNull(AppUpdater.resolveAndValidateRedirectHop(manifest, releaseDownload, "https://github.com.evil.com/pwn.apk"))
+        assertNull(AppUpdater.resolveAndValidateRedirectHop(manifest, releaseDownload, "https://random.githubusercontent.com/pwn.apk"))
+        assertNull(AppUpdater.resolveAndValidateRedirectHop(manifest, releaseDownload, "http://objects.githubusercontent.com/downgrade.apk"))
+    }
+
+    @Test
+    fun cleanupStaleUpdatesRemovesPartialsAndOldApksWhileKeepingValidTarget() {
+        val updatesDir = tempFolder.newFolder("updates")
+        val validApk = java.io.File(updatesDir, "zalorec-update.apk").apply {
+            writeBytes("valid-zalorec-apk".toByteArray())
+        }
+        val validSha = AppUpdater.computeSha256(validApk)
+        val stalePart = java.io.File(updatesDir, "zalorec-update.apk.part").apply { writeBytes(ByteArray(32)) }
+        val oldApk = java.io.File(updatesDir, "old-1.1.0.apk").apply { writeBytes(ByteArray(64)) }
+
+        val deletedKeep = AppUpdater.cleanupStaleUpdates(updatesDir, keepFile = validApk, validKeepSha256 = validSha)
+        assertEquals(2, deletedKeep)
+        assertTrue(validApk.exists())
+        assertFalse(stalePart.exists())
+        assertFalse(oldApk.exists())
+
+        // Without valid SHA keep, even the leftover update APK is cleaned
+        val deletedAll = AppUpdater.cleanupStaleUpdates(updatesDir)
+        assertEquals(1, deletedAll)
+        assertFalse(validApk.exists())
+    }
 }

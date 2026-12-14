@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -16,7 +17,10 @@ import com.zalorec.android.model.AudioSourcePref
 import com.zalorec.android.model.CallType
 import com.zalorec.android.model.RecordingItem
 import com.zalorec.android.model.TimestampMark
+import com.zalorec.android.util.CallLifecyclePolicy
+import com.zalorec.android.util.CallSignals
 import com.zalorec.android.util.CallTitleParser
+import com.zalorec.android.util.ReacquireAction
 import java.io.File
 
 data class RecordingUiState(
@@ -31,6 +35,7 @@ data class RecordingUiState(
     val audioSourceLabel: String = "",
     val silentWarning: Boolean = false,
     val osSilencedWarning: Boolean = false,
+    val bluetoothWarning: Boolean = false,
     val lastSavedItem: RecordingItem? = null,
     val lastSavedNotice: String = "",
     val errorNotice: String = ""
@@ -44,14 +49,19 @@ object RecordingSessionController {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lock = Any()
+    private const val WAKELOCK_TIMEOUT_MS = 3 * 60 * 60 * 1000L
 
     private val _state = MutableLiveData(RecordingUiState())
     val state: LiveData<RecordingUiState> = _state
 
     private var engine: AudioCaptureEngine? = null
     private var appContext: Context? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
     private var standbyFlag: Boolean = false
+    private var accessibilityConnectedFlag: Boolean = false
+    private var manualStoppedInCurrentCall: Boolean = false
+    private var segmentNumber: Int = 1
     private var activeFile: File? = null
     private var isAutomaticSession: Boolean = false
     private var activeCallerName: String = ""
@@ -122,7 +132,8 @@ object RecordingSessionController {
                         bookmarkCount = liveBookmarks.size,
                         audioSourceLabel = activeSourceLabel,
                         silentWarning = silentWarningTriggered || osSilencedWarningTriggered,
-                        osSilencedWarning = osSilencedWarningTriggered
+                        osSilencedWarning = osSilencedWarningTriggered,
+                        bluetoothWarning = eng.isBluetoothOutputConnected()
                     )
                     _state.postValue(snapshot)
                 }
@@ -157,6 +168,43 @@ object RecordingSessionController {
             standbyFlag = active
             val cur = _state.value ?: RecordingUiState()
             _state.postValue(cur.copy(isStandbyActive = active))
+        }
+    }
+
+    fun setAccessibilityConnected(connected: Boolean) {
+        synchronized(lock) {
+            accessibilityConnectedFlag = connected
+            if (connected) {
+                standbyFlag = false
+            }
+            val cur = _state.value ?: RecordingUiState()
+            _state.postValue(cur.copy(isStandbyActive = standbyFlag))
+        }
+    }
+
+    fun postErrorNotice(message: String) {
+        if (message.isBlank()) return
+        synchronized(lock) {
+            val cur = _state.value ?: RecordingUiState()
+            _state.postValue(cur.copy(isStandbyActive = standbyFlag, errorNotice = message))
+        }
+    }
+
+    fun markManualStopIfAutomatic() {
+        synchronized(lock) {
+            if (engine?.isRunning == true && isAutomaticSession) {
+                manualStoppedInCurrentCall = true
+            }
+        }
+    }
+
+    fun isManualStoppedInCurrentCall(): Boolean = synchronized(lock) { manualStoppedInCurrentCall }
+
+    fun syncManualStopWithCallSignals(signals: CallSignals) {
+        synchronized(lock) {
+            if (manualStoppedInCurrentCall && CallLifecyclePolicy.shouldClearManualStop(signals)) {
+                manualStoppedInCurrentCall = false
+            }
         }
     }
 
@@ -203,6 +251,7 @@ object RecordingSessionController {
             engine = cap
             activeFile = targetFile
             isAutomaticSession = automatic
+            segmentNumber = 1
             activeCallerName = resolvedCaller
             activeCallType = callType
             startedAtMs = nowMs
@@ -218,6 +267,8 @@ object RecordingSessionController {
             if (settings.vibrateFeedback) {
                 vibrateShort(ctx)
             }
+            acquireWakeLockLocked(ctx)
+            val btConnected = cap.isBluetoothOutputConnected()
 
             _state.postValue(
                 RecordingUiState(
@@ -231,7 +282,8 @@ object RecordingSessionController {
                     bookmarkCount = 0,
                     audioSourceLabel = activeSourceLabel,
                     silentWarning = false,
-                    osSilencedWarning = false
+                    osSilencedWarning = false,
+                    bluetoothWarning = btConnected
                 )
             )
             mainHandler.removeCallbacks(tickerRunnable)
@@ -244,23 +296,49 @@ object RecordingSessionController {
         val ctx = appContext ?: return
         val repo = RecordingRepository.defaultFor(ctx)
         val settings = AppSettings(ctx)
+
+        var preservedCapture: com.zalorec.android.audio.CaptureResult? = null
+        var preservedCaller = ""
+        var preservedType = CallType.VOICE
+        var preservedStartMs = 0L
+        var preservedEndMs = 0L
+        var preservedBookmarks: List<TimestampMark> = emptyList()
+        var preservedNotice = ""
+
         synchronized(lock) {
             val oldEng = engine ?: return
             if (!oldEng.isRunning) return
             val caller = activeCallerName
             val type = activeCallType
             val prevFile = activeFile
-            oldEng.stopSilently()
-            runCatching { prevFile?.delete() }
-
             val nowMs = System.currentTimeMillis()
-            val newFile = repo.uniqueAudioFile(caller, nowMs, "m4a")
+
+            val action = CallLifecyclePolicy.decideReacquireAction(oldEng.hasCapturedNonZeroAudio)
+            if (action == ReacquireAction.PRESERVE_SEGMENT_AND_RESTART) {
+                val stopped = oldEng.stop()
+                if (stopped != null) {
+                    preservedCapture = stopped
+                    preservedCaller = "$caller (Phần $segmentNumber)"
+                    preservedType = type
+                    preservedStartMs = startedAtMs
+                    preservedEndMs = nowMs
+                    preservedBookmarks = liveBookmarks.toList()
+                    segmentNumber++
+                    liveBookmarks.clear()
+                }
+            } else {
+                oldEng.stopSilently()
+                runCatching { prevFile?.delete() }
+            }
+
+            val restartMs = System.currentTimeMillis()
+            val newFile = repo.uniqueAudioFile(caller, restartMs, "m4a")
             val fresh = AudioCaptureEngine(ctx)
             val res = fresh.start(newFile, AudioSourcePref.VOICE_RECOGNITION, settings.autoSpeakerphone)
             if (res.isSuccess) {
                 engine = fresh
                 activeFile = newFile
-                startedAtMs = nowMs
+                startedAtMs = restartMs
                 activeSourceLabel = res.getOrDefault("Nhận diện giọng nói")
                 zeroMeterTicks = 0
                 silencedTicks = 0
@@ -270,14 +348,45 @@ object RecordingSessionController {
                 engine = null
                 activeFile = null
                 mainHandler.removeCallbacks(tickerRunnable)
-                _state.postValue(
-                    RecordingUiState(
-                        isStandbyActive = standbyFlag,
-                        isRecording = false,
-                        errorNotice = "Android đang chặn tiếng micro của ứng dụng gọi."
-                    )
-                )
             }
+        }
+
+        val preservedItem = preservedCapture?.let { cap ->
+            repo.saveNewRecordingMetadata(
+                audioFile = cap.file,
+                callerName = preservedCaller,
+                callType = preservedType,
+                startedAtMs = preservedStartMs,
+                endedAtMs = preservedEndMs,
+                durationSec = cap.durationSec,
+                timestamps = preservedBookmarks,
+                audioSourceUsed = cap.audioSourceLabel,
+                silentWarning = false
+            ).also {
+                preservedNotice = "Đã giữ lại phần trước (${CallTitleParser.formatDuration(it.durationSec)}) khi khôi phục luồng thu."
+            }
+        }
+
+        val failedRestart = synchronized(lock) { engine == null }
+        if (failedRestart) {
+            releaseWakeLockSafely()
+            _state.postValue(
+                RecordingUiState(
+                    isStandbyActive = standbyFlag,
+                    isRecording = false,
+                    lastSavedItem = preservedItem,
+                    lastSavedNotice = preservedNotice,
+                    errorNotice = "Android đang chặn tiếng micro của ứng dụng gọi."
+                )
+            )
+        } else if (preservedItem != null) {
+            val cur = _state.value ?: RecordingUiState()
+            _state.postValue(
+                cur.copy(
+                    lastSavedItem = preservedItem,
+                    lastSavedNotice = preservedNotice
+                )
+            )
         }
     }
 
@@ -320,7 +429,8 @@ object RecordingSessionController {
 
         val captureResult: com.zalorec.android.audio.CaptureResult?
         val wasAuto: Boolean
-        val finalCaller: String
+        val baseCaller: String
+        val segNum: Int
         val finalType: CallType
         val startMs: Long
         val endMs: Long
@@ -334,7 +444,9 @@ object RecordingSessionController {
             val eng = engine ?: return null
             engine = null
             wasAuto = isAutomaticSession
-            finalCaller = activeCallerName
+            baseCaller = activeCallerName
+            segNum = segmentNumber
+            segmentNumber = 1
             finalType = activeCallType
             startMs = startedAtMs
             endMs = System.currentTimeMillis()
@@ -344,8 +456,14 @@ object RecordingSessionController {
             keepStandby = standbyFlag
             activeFile = null
             liveBookmarks.clear()
-            captureResult = eng.stop()
+            captureResult = try {
+                eng.stop()
+            } finally {
+                releaseWakeLockLocked()
+            }
         }
+
+        val finalCaller = if (segNum > 1) "$baseCaller (Phần $segNum)" else baseCaller
 
         if (settings.vibrateFeedback) {
             vibrateShort(ctx)
@@ -420,6 +538,37 @@ object RecordingSessionController {
         val cur = _state.value ?: return
         if (cur.lastSavedNotice.isNotEmpty() || cur.errorNotice.isNotEmpty()) {
             _state.postValue(cur.copy(lastSavedNotice = "", errorNotice = ""))
+        }
+    }
+
+    fun releaseWakeLockSafely() {
+        synchronized(lock) {
+            if (engine?.isRunning != true) {
+                releaseWakeLockLocked()
+            }
+        }
+    }
+
+    private fun acquireWakeLockLocked(context: Context) {
+        if (wakeLock?.isHeld == true) return
+        try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZaloRec::ActiveRecordingWakeLock").apply {
+                setReferenceCounted(false)
+                acquire(WAKELOCK_TIMEOUT_MS)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseWakeLockLocked() {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        } catch (_: Exception) {
+        } finally {
+            wakeLock = null
         }
     }
 

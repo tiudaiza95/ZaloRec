@@ -6,6 +6,11 @@ enum class OngoingDecision {
     STOP_GRACE_EXPIRED
 }
 
+enum class ReacquireAction {
+    DISCARD_SILENT_AND_RESTART,
+    PRESERVE_SEGMENT_AND_RESTART
+}
+
 data class CallSignals(
     val hasActiveCallUi: Boolean,
     val hasEndedUiSignal: Boolean,
@@ -27,11 +32,26 @@ object CallLifecyclePolicy {
 
     const val DEFAULT_END_GRACE_MS = 3000L
 
-    fun shouldStartAutoRecord(signals: CallSignals): Boolean {
-        if (signals.hasEndedUiSignal || signals.isRingingOnlyUi) return false
+    fun shouldStartAutoRecord(
+        signals: CallSignals,
+        manualStoppedInCurrentCall: Boolean = false
+    ): Boolean {
+        if (manualStoppedInCurrentCall || signals.hasEndedUiSignal || signals.isRingingOnlyUi) return false
         return signals.hasActiveCallUi ||
             signals.hasExternalVoipMic ||
             (signals.hasVoipPlayback && signals.inCommMode)
+    }
+
+    fun shouldClearManualStop(signals: CallSignals): Boolean {
+        return signals.hasEndedUiSignal || (!signals.hasRealCallEvidence && !signals.inCommMode)
+    }
+
+    fun decideReacquireAction(hadNonZeroAudio: Boolean): ReacquireAction {
+        return if (hadNonZeroAudio) {
+            ReacquireAction.PRESERVE_SEGMENT_AND_RESTART
+        } else {
+            ReacquireAction.DISCARD_SILENT_AND_RESTART
+        }
     }
 
     fun evaluateOngoingCall(

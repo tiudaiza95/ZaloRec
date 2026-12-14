@@ -8,16 +8,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.media.AudioAttributes
-import android.media.AudioManager
-import android.media.AudioPlaybackConfiguration
-import android.media.AudioRecordingConfiguration
-import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -40,15 +34,9 @@ import com.zalorec.android.util.OngoingDecision
  */
 class CallRecordingService : Service() {
 
-    private var wakeLock: PowerManager.WakeLock? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var standbyEnabled: Boolean = false
     private var evidenceLostSinceMs: Long = 0L
-    private var manualStoppedInCurrentCall: Boolean = false
-    private var hasVoipPlayback: Boolean = false
-    private var hasExternalVoipMic: Boolean = false
-    private var playbackCallback: AudioManager.AudioPlaybackCallback? = null
-    private var recordingCallback: AudioManager.AudioRecordingCallback? = null
 
     private val standbyPoller = object : Runnable {
         override fun run() {
@@ -62,6 +50,7 @@ class CallRecordingService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isServiceRunning = true
         ensureNotificationChannels(this)
     }
 
@@ -77,9 +66,7 @@ class CallRecordingService : Service() {
             }
             ACTION_BOOKMARK -> addBookmarkNow(this)
             ACTION_STOP -> {
-                if (RecordingSessionController.isAutomaticNow()) {
-                    manualStoppedInCurrentCall = true
-                }
+                RecordingSessionController.markManualStopIfAutomatic()
                 handleStopRecording()
             }
         }
@@ -87,6 +74,7 @@ class CallRecordingService : Service() {
     }
 
     override fun onDestroy() {
+        isServiceRunning = false
         stopAudioCallbacks()
         RecordingSessionController.setOnTickCallback(null)
         RecordingSessionController.setStandbyActive(false)
@@ -96,7 +84,7 @@ class CallRecordingService : Service() {
         ZaloCallAccessibilityService.hideActiveOverlay()
         cancelNotification(this, NOTIF_ID_RECORDING)
         resetNotificationRateLimit()
-        releaseWakeLock()
+        RecordingSessionController.releaseWakeLockSafely()
         super.onDestroy()
     }
 
@@ -107,7 +95,7 @@ class CallRecordingService : Service() {
         }
         standbyEnabled = true
         RecordingSessionController.setStandbyActive(true)
-        if (!promoteToForeground(buildStandbyNotification(this))) {
+        if (!promoteToForeground(buildStandbyNotification(this), forMicrophoneRecording = false)) {
             standbyEnabled = false
             RecordingSessionController.setStandbyActive(false)
             stopSelf()
@@ -132,16 +120,17 @@ class CallRecordingService : Service() {
         val displayCaller = caller.ifBlank { if (automatic) "Cuộc gọi Zalo" else "Ghi âm trực tiếp" }
         val initialNotif = buildOngoingNotification(this, displayCaller, callType, 0L, 0)
 
-        if (!promoteToForeground(initialNotif)) {
-            stopSelf()
+        if (!promoteToForeground(initialNotif, forMicrophoneRecording = true)) {
+            if (!standbyEnabled || !AppSettings(this).autoRecordZalo || ZaloCallAccessibilityService.isServiceConnected) {
+                stopSelf()
+            }
             return
         }
 
         val result = RecordingSessionController.startRecording(this, automatic, displayCaller, callType)
         if (result.isFailure) {
-            if (standbyEnabled && AppSettings(this).autoRecordZalo) {
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                nm.notify(NOTIF_ID_RECORDING, buildStandbyNotification(this))
+            if (standbyEnabled && AppSettings(this).autoRecordZalo && !ZaloCallAccessibilityService.isServiceConnected) {
+                promoteToForeground(buildStandbyNotification(this), forMicrophoneRecording = false)
             } else {
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -150,7 +139,6 @@ class CallRecordingService : Service() {
         }
 
         resetNotificationRateLimit()
-        acquireWakeLock()
         attachTickNotificationUpdater(applicationContext)
     }
 
@@ -159,7 +147,7 @@ class CallRecordingService : Service() {
         RecordingSessionController.setOnTickCallback(null)
         val savedItem = RecordingSessionController.stopAndSave()
         resetNotificationRateLimit()
-        releaseWakeLock()
+        RecordingSessionController.releaseWakeLockSafely()
 
         if (savedItem != null && (standbyEnabled || ZaloCallAccessibilityService.isServiceConnected)) {
             postRecordingSavedNotification(this, savedItem)
@@ -167,8 +155,11 @@ class CallRecordingService : Service() {
 
         if (standbyEnabled && AppSettings(this).autoRecordZalo && !ZaloCallAccessibilityService.isServiceConnected) {
             RecordingSessionController.setStandbyActive(true)
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(NOTIF_ID_RECORDING, buildStandbyNotification(this))
+            val standbyNotif = buildStandbyNotification(this)
+            if (!promoteToForeground(standbyNotif, forMicrophoneRecording = false)) {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.notify(NOTIF_ID_RECORDING, standbyNotif)
+            }
         } else {
             standbyEnabled = false
             RecordingSessionController.setStandbyActive(false)
@@ -179,57 +170,43 @@ class CallRecordingService : Service() {
         }
     }
 
-    private fun promoteToForeground(notification: Notification): Boolean {
+    private fun promoteToForeground(notification: Notification, forMicrophoneRecording: Boolean): Boolean {
         return try {
-            val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            } else {
-                0
-            }
+            val fgsType = resolveForegroundServiceType(Build.VERSION.SDK_INT, forMicrophoneRecording)
             ServiceCompat.startForeground(this, NOTIF_ID_RECORDING, notification, fgsType)
             true
-        } catch (_: SecurityException) {
+        } catch (e: SecurityException) {
+            RecordingSessionController.postErrorNotice(
+                "Thiếu quyền ghi âm hoặc Android chặn chạy nền. Hãy mở ZaloRec hoặc bật Trợ năng ZaloRec."
+            )
+            false
+        } catch (e: IllegalStateException) {
+            val msg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                e is android.app.ForegroundServiceStartNotAllowedException
+            ) {
+                "Android 14+ đang chặn chạy nền tự động. Hãy mở ZaloRec hoặc bật Trợ năng ZaloRec."
+            } else {
+                "Không thể khởi động dịch vụ nền lúc này. Hãy mở ZaloRec để tiếp tục."
+            }
+            RecordingSessionController.postErrorNotice(msg)
             false
         } catch (_: Exception) {
+            RecordingSessionController.postErrorNotice("Không thể chạy dịch vụ ghi âm. Hãy thử lại trong ứng dụng.")
             false
         }
     }
 
     private fun startAudioCallbacks() {
-        stopAudioCallbacks()
-        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val pbCb = object : AudioManager.AudioPlaybackCallback() {
-                override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
-                    hasVoipPlayback = configs?.any {
-                        it.audioAttributes.usage == AudioAttributes.USAGE_VOICE_COMMUNICATION
-                    } == true
-                    evaluateStandbyAudioState()
-                }
-            }
-            playbackCallback = pbCb
-            runCatching { am.registerAudioPlaybackCallback(pbCb, mainHandler) }
+        mainHandler.removeCallbacks(standbyPoller)
+        VoipAudioMonitor.attach(this, VoipAudioMonitor.MonitorOwner.STANDBY_FALLBACK) {
+            evaluateStandbyAudioState()
         }
-        val recCb = object : AudioManager.AudioRecordingCallback() {
-            override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>?) {
-                hasExternalVoipMic = hasExternalVoiceComm(configs)
-                evaluateStandbyAudioState()
-            }
-        }
-        recordingCallback = recCb
-        runCatching { am.registerAudioRecordingCallback(recCb, mainHandler) }
         mainHandler.post(standbyPoller)
     }
 
     private fun stopAudioCallbacks() {
         mainHandler.removeCallbacks(standbyPoller)
-        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            playbackCallback?.let { runCatching { am.unregisterAudioPlaybackCallback(it) } }
-            playbackCallback = null
-        }
-        recordingCallback?.let { runCatching { am.unregisterAudioRecordingCallback(it) } }
-        recordingCallback = null
+        VoipAudioMonitor.detach(this, VoipAudioMonitor.MonitorOwner.STANDBY_FALLBACK)
     }
 
     private fun evaluateStandbyAudioState() {
@@ -238,26 +215,14 @@ class CallRecordingService : Service() {
             handleStopStandby()
             return
         }
-        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            hasVoipPlayback = runCatching {
-                am.activePlaybackConfigurations.any {
-                    it.audioAttributes.usage == AudioAttributes.USAGE_VOICE_COMMUNICATION
-                }
-            }.getOrDefault(hasVoipPlayback)
-        }
-        hasExternalVoipMic = runCatching {
-            hasExternalVoiceComm(am.activeRecordingConfigurations)
-        }.getOrDefault(hasExternalVoipMic)
-
-        val inComm = am.mode == AudioManager.MODE_IN_COMMUNICATION
+        val snap = VoipAudioMonitor.refreshSnapshot(this)
         val signals = CallSignals(
             hasActiveCallUi = false,
             hasEndedUiSignal = false,
             isRingingOnlyUi = false,
-            hasVoipPlayback = hasVoipPlayback,
-            hasExternalVoipMic = hasExternalVoipMic,
-            inCommMode = inComm
+            hasVoipPlayback = snap.hasVoipPlayback,
+            hasExternalVoipMic = snap.hasExternalVoipMic,
+            inCommMode = snap.inCommMode
         )
 
         val settings = AppSettings(this)
@@ -274,47 +239,18 @@ class CallRecordingService : Service() {
                 handleStopRecording()
             }
         } else {
-            if (!signals.hasRealCallEvidence && !inComm) {
-                manualStoppedInCurrentCall = false
-            }
-            if (!manualStoppedInCurrentCall &&
+            RecordingSessionController.syncManualStopWithCallSignals(signals)
+            if (!RecordingSessionController.isManualStoppedInCurrentCall() &&
                 settings.autoRecordZalo &&
                 !RecordingSessionController.isRecordingNow() &&
-                CallLifecyclePolicy.shouldStartAutoRecord(signals)
+                CallLifecyclePolicy.shouldStartAutoRecord(
+                    signals,
+                    manualStoppedInCurrentCall = RecordingSessionController.isManualStoppedInCurrentCall()
+                )
             ) {
                 evidenceLostSinceMs = 0L
                 handleStartRecording(true, "Cuộc gọi Zalo", CallType.VOICE)
             }
-        }
-    }
-
-    private fun hasExternalVoiceComm(configs: List<AudioRecordingConfiguration>?): Boolean {
-        if (configs.isNullOrEmpty()) return false
-        val ownSource = RecordingSessionController.activeCaptureSourceCode()
-        return configs.any { cfg ->
-            val src = cfg.clientAudioSource
-            src == MediaRecorder.AudioSource.VOICE_COMMUNICATION && src != ownSource
-        }
-    }
-
-    private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        try {
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZaloRec::CallRecordingWakeLock")
-            wakeLock?.acquire(4 * 60 * 60 * 1000L)
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun releaseWakeLock() {
-        try {
-            if (wakeLock?.isHeld == true) {
-                wakeLock?.release()
-            }
-        } catch (_: Exception) {
-        } finally {
-            wakeLock = null
         }
     }
 
@@ -336,7 +272,27 @@ class CallRecordingService : Service() {
         const val NOTIF_ID_SAVED = 1002
 
         @Volatile
+        var isServiceRunning: Boolean = false
+            private set
+
+        @Volatile
         private var lastNotifiedSec: Long = -1L
+
+        internal fun resolveForegroundServiceType(sdkInt: Int, forMicrophoneRecording: Boolean): Int {
+            return if (forMicrophoneRecording) {
+                if (sdkInt >= Build.VERSION_CODES.R) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                } else {
+                    0
+                }
+            } else {
+                if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                } else {
+                    0
+                }
+            }
+        }
 
         fun resetNotificationRateLimit() {
             lastNotifiedSec = -1L
@@ -504,16 +460,35 @@ class CallRecordingService : Service() {
             val intent = Intent(context, CallRecordingService::class.java).apply {
                 action = ACTION_START_STANDBY
             }
-            ContextCompat.startForegroundService(context, intent)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (e: SecurityException) {
+                RecordingSessionController.setStandbyActive(false)
+                RecordingSessionController.postErrorNotice(
+                    "Chưa thể bật chế độ trực tự động. Hãy cấp quyền Micro hoặc bật Trợ năng ZaloRec."
+                )
+            } catch (e: IllegalStateException) {
+                RecordingSessionController.setStandbyActive(false)
+                RecordingSessionController.postErrorNotice(
+                    "Android đang giới hạn bật dịch vụ trực từ nền. Hãy mở ứng dụng hoặc bật Trợ năng ZaloRec."
+                )
+            } catch (_: Exception) {
+                RecordingSessionController.setStandbyActive(false)
+                RecordingSessionController.postErrorNotice("Không thể bật chế độ trực ghi âm lúc này.")
+            }
         }
 
         fun stopStandby(context: Context) {
             val appCtx = context.applicationContext
-            if (RecordingSessionController.isStandbyActiveNow() || !RecordingSessionController.isRecordingNow()) {
+            if (isServiceRunning &&
+                (RecordingSessionController.isStandbyActiveNow() || !RecordingSessionController.isRecordingNow())
+            ) {
                 val intent = Intent(appCtx, CallRecordingService::class.java).apply {
                     action = ACTION_STOP_STANDBY
                 }
                 runCatching { appCtx.startService(intent) }
+            } else if (!RecordingSessionController.isRecordingNow()) {
+                RecordingSessionController.setStandbyActive(false)
             }
         }
 
@@ -529,7 +504,19 @@ class CallRecordingService : Service() {
                 putExtra(EXTRA_CALLER, callerName)
                 putExtra(EXTRA_CALL_TYPE, callType.wireValue)
             }
-            ContextCompat.startForegroundService(context, intent)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (e: SecurityException) {
+                RecordingSessionController.postErrorNotice(
+                    "Thiếu quyền ghi âm hoặc Android đang chặn chạy nền. Hãy mở ứng dụng ZaloRec."
+                )
+            } catch (e: IllegalStateException) {
+                RecordingSessionController.postErrorNotice(
+                    "Android đang chặn mở dịch vụ ghi âm từ nền. Hãy mở ứng dụng hoặc bật Trợ năng ZaloRec."
+                )
+            } catch (_: Exception) {
+                RecordingSessionController.postErrorNotice("Không thể bắt đầu ghi âm lúc này.")
+            }
         }
 
         fun triggerManualFromService(context: Context) {
@@ -543,19 +530,21 @@ class CallRecordingService : Service() {
 
         fun stopActiveRecording(context: Context) {
             val appCtx = context.applicationContext
-            ZaloCallAccessibilityService.hideActiveOverlay()
-            val intent = Intent(appCtx, CallRecordingService::class.java).apply {
-                action = ACTION_STOP
-            }
-            val dispatched = runCatching { appCtx.startService(intent) }.isSuccess
-            if (!dispatched || ZaloCallAccessibilityService.isServiceConnected) {
-                RecordingSessionController.setOnTickCallback(null)
-                val saved = RecordingSessionController.stopAndSave()
-                resetNotificationRateLimit()
-                cancelNotification(appCtx, NOTIF_ID_RECORDING)
-                if (saved != null && ZaloCallAccessibilityService.isServiceConnected) {
-                    postRecordingSavedNotification(appCtx, saved)
+            RecordingSessionController.markManualStopIfAutomatic()
+            ZaloCallAccessibilityService.onManualStopRequested()
+            if (isServiceRunning) {
+                val intent = Intent(appCtx, CallRecordingService::class.java).apply {
+                    action = ACTION_STOP
                 }
+                val dispatched = runCatching { appCtx.startService(intent) }.isSuccess
+                if (dispatched) return
+            }
+            RecordingSessionController.setOnTickCallback(null)
+            val saved = RecordingSessionController.stopAndSave()
+            resetNotificationRateLimit()
+            cancelNotification(appCtx, NOTIF_ID_RECORDING)
+            if (saved != null && (ZaloCallAccessibilityService.isServiceConnected || RecordingSessionController.isStandbyActiveNow())) {
+                postRecordingSavedNotification(appCtx, saved)
             }
         }
 

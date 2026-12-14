@@ -488,14 +488,14 @@ def build_report() -> str:
 
     # PHAN 4
     add(sep)
-    add('4. GIẢI PHẪU CHI TIẾT FILE APK PHÁT HÀNH (`ZaloRec-Android-1.2.0.apk`)')
+    add(f'4. GIẢI PHẪU CHI TIẾT FILE APK PHÁT HÀNH (`{apk_path.name if apk_path else "N/A"}`)')
     add(sep)
     lines.extend(analyze_apk(apk_path))
     add('')
 
     # PHAN 5
     add(sep)
-    add('5. NHẬT KÝ TIẾN HÓA & PHÂN TÍCH LỖI THỰC TẾ TRÊN ANDROID (v1.0.0 -> v1.1.0 -> v1.2.0)')
+    add('5. NHẬT KÝ TIẾN HÓA & PHÂN TÍCH LỖI THỰC TẾ TRÊN ANDROID (v1.0.0 -> v1.1.0 -> v1.2.0 -> v1.2.1)')
     add(sep)
     add('* Phiên bản v1.0.0 (versionCode 10000):')
     add('  - Vấn đề gặp phải: Báo "Ứng dụng chưa được cài đặt" khi cài trên điện thoại thực tế.')
@@ -528,6 +528,20 @@ def build_report() -> str:
     add('    + Dù đã có `AccessibilityService` + `TYPE_ACCESSIBILITY_OVERLAY` + `VOICE_RECOGNITION`, một số ROM/chip')
     add('      (MediaTek, Samsung OneUI, Xiaomi HyperOS mới) vẫn triệt tiêu âm loa thoại nội bộ ở tầng Audio HAL.')
     add('      Vì vậy giữ bật **Tự bật loa ngoài khi gọi Zalo** là lớp bảo đảm thực tế nhất cho máy không root.')
+    add('')
+    add('* Phiên bản v1.2.1 (versionCode 10201 — Bản gia cố ổn định):')
+    add('  - P0.1: Tách bạch FGS Standby (`specialUse` trên Android 14+) và FGS Recording (`microphone`), bọc an toàn')
+    add('    `ForegroundServiceStartNotAllowedException`/`SecurityException`, đồng bộ trạng thái qua Trợ năng lúc khởi động.')
+    add('  - P0.2: Gom callback âm thanh vào một nguồn duy nhất `VoipAudioMonitor` và đưa cờ `manualStoppedInCurrentCall`')
+    add('    vào `RecordingSessionController` để không bao giờ tự ghi lại trong cùng cuộc gọi sau khi bấm "Dừng & lưu".')
+    add('  - P0.3: `attemptReacquireAfterSilence()` bảo toàn đoạn âm thanh hợp lệ thành `Phần 1` thay vì xóa nhầm,')
+    add('    đồng thời `AudioCaptureEngine.stop()` bắt riêng `RuntimeException`, luôn `reset/release` trong `finally`.')
+    add('  - P0.4: Huy hiệu nổi `TYPE_ACCESSIBILITY_OVERLAY` dùng `FLAG_NOT_TOUCHABLE` đặt gọn góc trên phải, không')
+    add('    cản thao tác chạm của người lớn tuổi trên màn hình gọi Zalo.')
+    add('  - P1.1–P1.5: Cảnh báo nhẹ khi dùng tai nghe Bluetooth và gọi `clearCommunicationDevice()` khi dừng;')
+    add('    chỉ giữ `WakeLock` (3h) lúc đang ghi thực sự; khóa dùng chung theo thư mục trong `RecordingRepository`;')
+    add('    `SecretStore` tự xử lý `KeyPermanentlyInvalidatedException`/`AEADBadTagException`; `AppUpdater` xác thực từng')
+    add('    hop redirect 301/302/303/307/308 và tự dọn rác `.part`/APK cũ.')
     add('')
 
     # PHAN 6

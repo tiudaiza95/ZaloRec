@@ -34,11 +34,15 @@ class AudioCaptureEngine(private val context: Context) {
         private set
 
     private var speakerToggledByUs: Boolean = false
+    private var usedCommunicationDeviceApi: Boolean = false
     private var previousSpeakerState: Boolean = false
     private var nonZeroFramesSeen: Boolean = false
 
     val isRunning: Boolean
         get() = recorder != null
+
+    val hasCapturedNonZeroAudio: Boolean
+        get() = nonZeroFramesSeen
 
     fun start(
         targetFile: File,
@@ -140,14 +144,22 @@ class AudioCaptureEngine(private val context: Context) {
         outputFile = null
         activeSourceCode = -1
 
+        var stopFailed = false
         if (mr != null) {
-            runCatching { mr.stop() }
-            runCatching { mr.reset() }
-            runCatching { mr.release() }
+            try {
+                mr.stop()
+            } catch (_: RuntimeException) {
+                stopFailed = true
+            } catch (_: Exception) {
+                stopFailed = true
+            } finally {
+                runCatching { mr.reset() }
+                runCatching { mr.release() }
+            }
         }
         restoreSpeakerphoneSafely()
 
-        if (!file.isFile || file.length() < 512L) {
+        if (stopFailed || !file.isFile || file.length() < 512L) {
             runCatching { file.delete() }
             return null
         }
@@ -163,14 +175,20 @@ class AudioCaptureEngine(private val context: Context) {
     }
 
     fun stopSilently() {
-        recorder?.let { mr ->
-            runCatching { mr.stop() }
-            runCatching { mr.reset() }
-            runCatching { mr.release() }
-        }
+        val mr = recorder
         recorder = null
         outputFile = null
         activeSourceCode = -1
+        if (mr != null) {
+            try {
+                mr.stop()
+            } catch (_: RuntimeException) {
+            } catch (_: Exception) {
+            } finally {
+                runCatching { mr.reset() }
+                runCatching { mr.release() }
+            }
+        }
         restoreSpeakerphoneSafely()
     }
 
@@ -197,18 +215,20 @@ class AudioCaptureEngine(private val context: Context) {
         }
     }
 
+    fun isBluetoothOutputConnected(): Boolean {
+        return try {
+            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            outputs.any { dev -> isBluetoothDeviceType(dev.type, Build.VERSION.SDK_INT) }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun isHeadsetOrBluetoothConnected(audioManager: AudioManager): Boolean {
         return try {
             val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            outputs.any { dev ->
-                dev.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                    dev.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                    dev.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                    dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                    dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                        dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
-            }
+            outputs.any { dev -> isHeadsetOrBluetoothDeviceType(dev.type, Build.VERSION.SDK_INT) }
         } catch (_: Exception) {
             false
         }
@@ -217,12 +237,15 @@ class AudioCaptureEngine(private val context: Context) {
     private fun enableSpeakerphoneSafely(audioManager: AudioManager) {
         try {
             previousSpeakerState = audioManager.isSpeakerphoneOn
+            usedCommunicationDeviceApi = false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val speaker = audioManager.availableCommunicationDevices.firstOrNull {
                     it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                 }
-                if (speaker != null) {
-                    audioManager.setCommunicationDevice(speaker)
+                if (speaker != null && audioManager.setCommunicationDevice(speaker)) {
+                    usedCommunicationDeviceApi = true
+                    speakerToggledByUs = true
+                    return
                 }
             }
             @Suppress("DEPRECATION")
@@ -230,19 +253,24 @@ class AudioCaptureEngine(private val context: Context) {
             speakerToggledByUs = true
         } catch (_: Exception) {
             speakerToggledByUs = false
+            usedCommunicationDeviceApi = false
         }
     }
 
     private fun restoreSpeakerphoneSafely() {
         if (!speakerToggledByUs) return
+        val usedCommApi = usedCommunicationDeviceApi
         speakerToggledByUs = false
+        usedCommunicationDeviceApi = false
         try {
             val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 audioManager.clearCommunicationDevice()
             }
-            @Suppress("DEPRECATION")
-            audioManager.isSpeakerphoneOn = previousSpeakerState
+            if (!usedCommApi || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                @Suppress("DEPRECATION")
+                audioManager.isSpeakerphoneOn = previousSpeakerState
+            }
         } catch (_: Exception) {
         }
     }
@@ -257,6 +285,34 @@ class AudioCaptureEngine(private val context: Context) {
             0.0
         } finally {
             runCatching { mmr.release() }
+        }
+    }
+
+    companion object {
+        internal fun isHeadsetOrBluetoothDeviceType(type: Int, sdkInt: Int): Boolean {
+            if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+            ) {
+                return true
+            }
+            if (sdkInt >= Build.VERSION_CODES.O && type == AudioDeviceInfo.TYPE_USB_HEADSET) {
+                return true
+            }
+            if (sdkInt >= Build.VERSION_CODES.S && type == AudioDeviceInfo.TYPE_BLE_HEADSET) {
+                return true
+            }
+            return false
+        }
+
+        internal fun isBluetoothDeviceType(type: Int, sdkInt: Int): Boolean {
+            if (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+            ) {
+                return true
+            }
+            return sdkInt >= Build.VERSION_CODES.S && type == AudioDeviceInfo.TYPE_BLE_HEADSET
         }
     }
 }

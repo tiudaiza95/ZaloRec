@@ -18,6 +18,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Local storage and atomic sidecar JSON metadata manager for ZaloRec Android.
@@ -25,7 +26,7 @@ import java.util.UUID
  */
 class RecordingRepository(val recordingsDir: File) {
 
-    private val lock = Any()
+    private val lock: Any = lockForDir(recordingsDir)
 
     init {
         if (!recordingsDir.exists()) {
@@ -142,6 +143,7 @@ class RecordingRepository(val recordingsDir: File) {
 
     fun renameRecording(item: RecordingItem, newCallerName: String): RecordingItem {
         synchronized(lock) {
+            if (!item.file.isFile) return item
             val cleanName = CallTitleParser.sanitizeCallerForFilename(newCallerName)
             val ext = item.file.extension.ifEmpty { "m4a" }
             val oldStem = item.file.nameWithoutExtension
@@ -158,20 +160,37 @@ class RecordingRepository(val recordingsDir: File) {
             }
 
             val oldJson = sidecarFile(item.file)
+            val newJson = sidecarFile(targetAudio)
             val meta = readJsonLocked(oldJson)
             meta.put("caller_name", newCallerName.trim().ifEmpty { cleanName })
 
-            if (targetAudio.absolutePath != item.file.absolutePath && item.file.exists()) {
+            var audioMoved = false
+            if (targetAudio.absolutePath != item.file.absolutePath) {
+                val expectedSize = item.file.length()
                 val moved = item.file.renameTo(targetAudio)
                 if (!moved) {
                     item.file.copyTo(targetAudio, overwrite = false)
+                    if (!targetAudio.isFile || targetAudio.length() != expectedSize) {
+                        runCatching { targetAudio.delete() }
+                        return loadItemLocked(item.file)
+                    }
                     item.file.delete()
                 }
-                if (oldJson.exists()) {
-                    oldJson.delete()
-                }
+                audioMoved = true
             }
-            writeJsonAtomicLocked(sidecarFile(targetAudio), meta)
+
+            try {
+                writeJsonAtomicLocked(newJson, meta)
+            } catch (e: Exception) {
+                if (audioMoved && targetAudio.isFile && !item.file.exists()) {
+                    runCatching { targetAudio.renameTo(item.file) }
+                }
+                throw e
+            }
+
+            if (oldJson.absolutePath != newJson.absolutePath && oldJson.exists()) {
+                runCatching { oldJson.delete() }
+            }
             return loadItemLocked(targetAudio)
         }
     }
@@ -180,7 +199,9 @@ class RecordingRepository(val recordingsDir: File) {
         synchronized(lock) {
             val json = sidecarFile(item.file)
             val audioDeleted = if (item.file.exists()) item.file.delete() else true
-            if (json.exists()) json.delete()
+            if (audioDeleted && json.exists()) {
+                json.delete()
+            }
             return audioDeleted
         }
     }
@@ -191,8 +212,16 @@ class RecordingRepository(val recordingsDir: File) {
     fun cleanupExpired(retentionDays: Int, nowMs: Long = System.currentTimeMillis()): Int {
         if (retentionDays <= 0) return 0
         val cutoffMs = nowMs - retentionDays.toLong() * 86_400_000L
+        val staleTempCutoffMs = nowMs - 5 * 60_000L
         var removed = 0
         synchronized(lock) {
+            recordingsDir.listFiles { file ->
+                file.isFile && file.name.startsWith(".") && file.name.endsWith(".writing")
+            }?.forEach { tmp ->
+                if (tmp.lastModified() in 1 until staleTempCutoffMs) {
+                    runCatching { tmp.delete() }
+                }
+            }
             for (item in listRecordings()) {
                 if (item.favorite) continue
                 if (item.lastModifiedMs in 1 until cutoffMs) {
@@ -377,6 +406,12 @@ class RecordingRepository(val recordingsDir: File) {
 
     companion object {
         private val AUDIO_EXTENSIONS = setOf("m4a", "mp3", "wav", "3gp", "aac")
+        private val DIR_LOCKS = ConcurrentHashMap<String, Any>()
+
+        private fun lockForDir(dir: File): Any {
+            val key = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+            return DIR_LOCKS.computeIfAbsent(key) { Any() }
+        }
 
         fun defaultFor(context: Context): RecordingRepository {
             val extMusic = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC)

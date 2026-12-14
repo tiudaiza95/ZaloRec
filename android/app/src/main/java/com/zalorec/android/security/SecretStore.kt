@@ -2,9 +2,13 @@ package com.zalorec.android.security
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import java.security.GeneralSecurityException
+import java.security.InvalidKeyException
 import java.security.KeyStore
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -24,14 +28,17 @@ class SecretStore(context: Context) {
             return true
         }
         return try {
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
-            val iv = cipher.iv
-            val encrypted = cipher.doFinal(clean.toByteArray(Charsets.UTF_8))
-            val packed = Base64.encodeToString(iv, Base64.NO_WRAP) + ":" +
-                Base64.encodeToString(encrypted, Base64.NO_WRAP)
-            prefs.edit().putString(KEY_GEMINI_ENC, packed).apply()
+            encryptAndStore(clean)
             true
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            deleteKeyAliasSafely()
+            runCatching { encryptAndStore(clean) }.isSuccess
+        } catch (_: InvalidKeyException) {
+            deleteKeyAliasSafely()
+            runCatching { encryptAndStore(clean) }.isSuccess
+        } catch (_: GeneralSecurityException) {
+            deleteKeyAliasSafely()
+            runCatching { encryptAndStore(clean) }.isSuccess
         } catch (_: Exception) {
             false
         }
@@ -40,7 +47,10 @@ class SecretStore(context: Context) {
     fun loadGeminiApiKey(): String {
         val packed = prefs.getString(KEY_GEMINI_ENC, null) ?: return ""
         val parts = packed.split(":", limit = 2)
-        if (parts.size != 2) return ""
+        if (parts.size != 2) {
+            clearGeminiApiKey()
+            return ""
+        }
         return try {
             val iv = Base64.decode(parts[0], Base64.NO_WRAP)
             val encrypted = Base64.decode(parts[1], Base64.NO_WRAP)
@@ -48,6 +58,23 @@ class SecretStore(context: Context) {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
             String(cipher.doFinal(encrypted), Charsets.UTF_8)
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            clearGeminiApiKey()
+            deleteKeyAliasSafely()
+            ""
+        } catch (_: AEADBadTagException) {
+            clearGeminiApiKey()
+            ""
+        } catch (_: InvalidKeyException) {
+            clearGeminiApiKey()
+            deleteKeyAliasSafely()
+            ""
+        } catch (_: GeneralSecurityException) {
+            clearGeminiApiKey()
+            ""
+        } catch (_: IllegalArgumentException) {
+            clearGeminiApiKey()
+            ""
         } catch (_: Exception) {
             clearGeminiApiKey()
             ""
@@ -58,6 +85,25 @@ class SecretStore(context: Context) {
 
     fun clearGeminiApiKey() {
         prefs.edit().remove(KEY_GEMINI_ENC).apply()
+    }
+
+    private fun encryptAndStore(clean: String) {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
+        val iv = cipher.iv
+        val encrypted = cipher.doFinal(clean.toByteArray(Charsets.UTF_8))
+        val packed = Base64.encodeToString(iv, Base64.NO_WRAP) + ":" +
+            Base64.encodeToString(encrypted, Base64.NO_WRAP)
+        prefs.edit().putString(KEY_GEMINI_ENC, packed).apply()
+    }
+
+    private fun deleteKeyAliasSafely() {
+        runCatching {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (keyStore.containsAlias(KEY_ALIAS)) {
+                keyStore.deleteEntry(KEY_ALIAS)
+            }
+        }
     }
 
     private fun getOrCreateSecretKey(): SecretKey {

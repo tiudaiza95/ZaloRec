@@ -87,4 +87,41 @@ class RecordingRepositoryTest {
         assertTrue(f1.exists())
         assertFalse(renamed.file.exists())
     }
+
+    @Test
+    fun concurrentInstancesShareDirectoryLockAndSafeRenameMissingFile() {
+        val dir = tempFolder.newFolder("shared_recs")
+        val repoA = RecordingRepository(dir)
+        val repoB = RecordingRepository(dir)
+
+        val favFile = repoA.uniqueAudioFile("Mẹ Yêu", 1_700_000_300_000L, "m4a")
+        favFile.writeBytes(ByteArray(2048))
+        val favItem = repoA.saveNewRecordingMetadata(
+            audioFile = favFile,
+            callerName = "Mẹ Yêu",
+            callType = CallType.VOICE,
+            startedAtMs = 1_700_000_300_000L,
+            endedAtMs = 1_700_000_320_000L,
+            durationSec = 20.0,
+            timestamps = emptyList(),
+            audioSourceUsed = "VOICE_RECOGNITION",
+            silentWarning = false
+        )
+        repoB.toggleFavorite(favItem)
+        favItem.file.setLastModified(1_000L)
+        assertEquals(0, repoA.cleanupExpired(retentionDays = 1, nowMs = 1_700_000_500_000L))
+        assertTrue(favItem.file.exists())
+
+        val renamed = repoB.renameRecording(favItem, "Mẹ Yêu Mới")
+        assertTrue(renamed.favorite)
+        assertTrue(renamed.file.exists())
+        assertFalse(favFile.exists())
+        assertFalse(File(dir, "${favFile.name}.json").exists())
+
+        // Missing source file rename must not leave an orphan sidecar JSON
+        val ghostAudio = File(dir, "ghost_missing.m4a")
+        val ghostItem = repoA.findByFile(renamed.file)!!.copy(file = ghostAudio, fileName = ghostAudio.name)
+        repoA.renameRecording(ghostItem, "Bị Thiếu")
+        assertFalse(File(dir, "Bị Thiếu.m4a.json").exists())
+    }
 }

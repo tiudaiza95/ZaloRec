@@ -154,7 +154,11 @@ class MainActivity : AppCompatActivity() {
         val manifestUrl = settings.customUpdateUrl.ifBlank { BuildConfig.DEFAULT_UPDATE_URL }
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
-                AppUpdater.checkForUpdate(manifestUrl, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+                val check = AppUpdater.checkForUpdate(manifestUrl, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+                if (check is UpdateCheckResult.UpToDate) {
+                    runCatching { AppUpdater.cleanupStaleUpdates(applicationContext) }
+                }
+                check
             }
             if (isFinishing || isDestroyed) return@launch
             if (res !is UpdateCheckResult.Error) {

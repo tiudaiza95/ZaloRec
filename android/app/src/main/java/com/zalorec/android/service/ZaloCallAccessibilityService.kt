@@ -5,12 +5,6 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
-import android.media.AudioAttributes
-import android.media.AudioManager
-import android.media.AudioPlaybackConfiguration
-import android.media.AudioRecordingConfiguration
-import android.media.MediaRecorder
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -43,8 +37,6 @@ class ZaloCallAccessibilityService : AccessibilityService() {
     private var hasActiveCallUi: Boolean = false
     private var hasEndedUiSignal: Boolean = false
     private var isRingingOnlyUi: Boolean = false
-    private var hasVoipPlayback: Boolean = false
-    private var hasExternalVoipMic: Boolean = false
 
     private var lastUiUpdateMs: Long = 0L
     private var lastRealEvidenceMs: Long = 0L
@@ -52,8 +44,6 @@ class ZaloCallAccessibilityService : AccessibilityService() {
     private var pendingStartRunnable: Runnable? = null
 
     private var overlayView: TextView? = null
-    private var playbackCallback: AudioManager.AudioPlaybackCallback? = null
-    private var recordingCallback: AudioManager.AudioRecordingCallback? = null
 
     private val watchdogRunnable = object : Runnable {
         override fun run() {
@@ -61,11 +51,11 @@ class ZaloCallAccessibilityService : AccessibilityService() {
                 removeOverlaySafely()
                 return
             }
-            refreshAudioCallbacksSnapshot()
+            val snap = VoipAudioMonitor.refreshSnapshot(this@ZaloCallAccessibilityService)
             val now = System.currentTimeMillis()
             // Accessibility UI flags older than 3s without fresh Zalo call window events expire cleanly
             val freshActiveUi = hasActiveCallUi && (now - lastUiUpdateMs < UI_STALE_MS)
-            val signals = buildSignals(activeUiOverride = freshActiveUi)
+            val signals = buildSignals(snap, activeUiOverride = freshActiveUi)
 
             if (signals.hasRealCallEvidence) {
                 lastRealEvidenceMs = now
@@ -98,8 +88,11 @@ class ZaloCallAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         isServiceConnected = true
         activeInstanceRef = WeakReference(this)
+        RecordingSessionController.setAccessibilityConnected(true)
         CallRecordingService.stopStandby(this)
-        registerAudioCallbacks()
+        VoipAudioMonitor.attach(this, VoipAudioMonitor.MonitorOwner.ACCESSIBILITY) { snap ->
+            handleAudioCallbackStateChange(snap)
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -134,11 +127,12 @@ class ZaloCallAccessibilityService : AccessibilityService() {
 
         val pkg = collected.packageName.ifEmpty { evtPkg }
         val className = evt.className?.toString().orEmpty()
+        val snap = VoipAudioMonitor.refreshSnapshot(this)
         val detection = CallTitleParser.analyzeZaloScreen(
             packageName = pkg,
             className = className,
             visibleTexts = collected.texts,
-            isInCommunicationMode = isInCommunicationMode()
+            isInCommunicationMode = snap.inCommMode
         )
 
         lastUiUpdateMs = now
@@ -157,6 +151,9 @@ class ZaloCallAccessibilityService : AccessibilityService() {
             }
         }
 
+        val signals = buildSignals(snap)
+        RecordingSessionController.syncManualStopWithCallSignals(signals)
+
         if (detection.isEndedSignal) {
             cancelPendingStart()
             cachedCallerName = ""
@@ -171,10 +168,11 @@ class ZaloCallAccessibilityService : AccessibilityService() {
             return
         }
 
-        refreshAudioCallbacksSnapshot()
-        val signals = buildSignals()
-
-        if (CallLifecyclePolicy.shouldStartAutoRecord(signals)) {
+        if (CallLifecyclePolicy.shouldStartAutoRecord(
+                signals,
+                manualStoppedInCurrentCall = RecordingSessionController.isManualStoppedInCurrentCall()
+            )
+        ) {
             lastRealEvidenceMs = now
             evidenceLostSinceMs = 0L
             if (!RecordingSessionController.isRecordingNow() && settings.autoRecordZalo) {
@@ -199,9 +197,21 @@ class ZaloCallAccessibilityService : AccessibilityService() {
         activeInstanceRef = null
         cancelPendingStart()
         handler.removeCallbacks(watchdogRunnable)
-        unregisterAudioCallbacks()
+        VoipAudioMonitor.detach(this, VoipAudioMonitor.MonitorOwner.ACCESSIBILITY)
+        RecordingSessionController.setAccessibilityConnected(false)
+        RecordingSessionController.releaseWakeLockSafely()
         removeOverlaySafely()
         super.onDestroy()
+    }
+
+    private fun handleManualStopRequested() {
+        handler.post {
+            cancelPendingStart()
+            handler.removeCallbacks(watchdogRunnable)
+            evidenceLostSinceMs = 0L
+            hasActiveCallUi = false
+            removeOverlaySafely()
+        }
     }
 
     private fun scheduleConnectedAutoStart() {
@@ -209,9 +219,14 @@ class ZaloCallAccessibilityService : AccessibilityService() {
         val task = Runnable {
             pendingStartRunnable = null
             if (!AppSettings(this).autoRecordZalo || RecordingSessionController.isRecordingNow()) return@Runnable
-            refreshAudioCallbacksSnapshot()
-            val signals = buildSignals()
-            if (!CallLifecyclePolicy.shouldStartAutoRecord(signals)) return@Runnable
+            val snap = VoipAudioMonitor.refreshSnapshot(this)
+            val signals = buildSignals(snap)
+            RecordingSessionController.syncManualStopWithCallSignals(signals)
+            if (!CallLifecyclePolicy.shouldStartAutoRecord(
+                    signals,
+                    manualStoppedInCurrentCall = RecordingSessionController.isManualStoppedInCurrentCall()
+                )
+            ) return@Runnable
 
             val caller = cachedCallerName.ifBlank { "Cuộc gọi Zalo" }
             val type = cachedCallType
@@ -283,67 +298,10 @@ class ZaloCallAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun registerAudioCallbacks() {
-        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val pbCb = object : AudioManager.AudioPlaybackCallback() {
-                override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
-                    hasVoipPlayback = configs?.any { cfg ->
-                        cfg.audioAttributes.usage == AudioAttributes.USAGE_VOICE_COMMUNICATION
-                    } == true
-                    handleAudioCallbackStateChange()
-                }
-            }
-            playbackCallback = pbCb
-            runCatching { am.registerAudioPlaybackCallback(pbCb, handler) }
-        }
-
-        val recCb = object : AudioManager.AudioRecordingCallback() {
-            override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>?) {
-                hasExternalVoipMic = hasExternalVoiceCommRecording(configs)
-                handleAudioCallbackStateChange()
-            }
-        }
-        recordingCallback = recCb
-        runCatching { am.registerAudioRecordingCallback(recCb, handler) }
-    }
-
-    private fun unregisterAudioCallbacks() {
-        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            playbackCallback?.let { runCatching { am.unregisterAudioPlaybackCallback(it) } }
-            playbackCallback = null
-        }
-        recordingCallback?.let { runCatching { am.unregisterAudioRecordingCallback(it) } }
-        recordingCallback = null
-    }
-
-    private fun refreshAudioCallbacksSnapshot() {
-        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            hasVoipPlayback = runCatching {
-                am.activePlaybackConfigurations.any { cfg ->
-                    cfg.audioAttributes.usage == AudioAttributes.USAGE_VOICE_COMMUNICATION
-                }
-            }.getOrDefault(false)
-        }
-        hasExternalVoipMic = runCatching {
-            hasExternalVoiceCommRecording(am.activeRecordingConfigurations)
-        }.getOrDefault(false)
-    }
-
-    private fun hasExternalVoiceCommRecording(configs: List<AudioRecordingConfiguration>?): Boolean {
-        if (configs.isNullOrEmpty()) return false
-        val ownSource = RecordingSessionController.activeCaptureSourceCode()
-        return configs.any { cfg ->
-            val src = cfg.clientAudioSource
-            src == MediaRecorder.AudioSource.VOICE_COMMUNICATION && src != ownSource
-        }
-    }
-
-    private fun handleAudioCallbackStateChange() {
+    private fun handleAudioCallbackStateChange(snap: VoipAudioMonitor.AudioCallSnapshot) {
+        val signals = buildSignals(snap)
+        RecordingSessionController.syncManualStopWithCallSignals(signals)
         if (RecordingSessionController.isAutomaticNow()) {
-            val signals = buildSignals()
             if (signals.hasRealCallEvidence) {
                 lastRealEvidenceMs = System.currentTimeMillis()
                 evidenceLostSinceMs = 0L
@@ -351,31 +309,28 @@ class ZaloCallAccessibilityService : AccessibilityService() {
                 evidenceLostSinceMs = System.currentTimeMillis()
             }
         } else if (AppSettings(this).autoRecordZalo && !RecordingSessionController.isRecordingNow()) {
-            val signals = buildSignals()
-            if (CallLifecyclePolicy.shouldStartAutoRecord(signals)) {
+            if (CallLifecyclePolicy.shouldStartAutoRecord(
+                    signals,
+                    manualStoppedInCurrentCall = RecordingSessionController.isManualStoppedInCurrentCall()
+                )
+            ) {
                 scheduleConnectedAutoStart()
             }
         }
     }
 
-    private fun buildSignals(activeUiOverride: Boolean = hasActiveCallUi): CallSignals {
+    private fun buildSignals(
+        snap: VoipAudioMonitor.AudioCallSnapshot,
+        activeUiOverride: Boolean = hasActiveCallUi
+    ): CallSignals {
         return CallSignals(
             hasActiveCallUi = activeUiOverride,
             hasEndedUiSignal = hasEndedUiSignal,
             isRingingOnlyUi = isRingingOnlyUi,
-            hasVoipPlayback = hasVoipPlayback,
-            hasExternalVoipMic = hasExternalVoipMic,
-            inCommMode = isInCommunicationMode()
+            hasVoipPlayback = snap.hasVoipPlayback,
+            hasExternalVoipMic = snap.hasExternalVoipMic,
+            inCommMode = snap.inCommMode
         )
-    }
-
-    private fun isInCommunicationMode(): Boolean {
-        return try {
-            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            am.mode == AudioManager.MODE_IN_COMMUNICATION || am.mode == AudioManager.MODE_IN_CALL
-        } catch (_: Exception) {
-            false
-        }
     }
 
     private fun showOverlaySafely(elapsedSec: Long, isSilenced: Boolean) {
@@ -383,40 +338,45 @@ class ZaloCallAccessibilityService : AccessibilityService() {
             try {
                 val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
                 val density = resources.displayMetrics.density
+                val statusBarResId = resources.getIdentifier("status_bar_height", "dimen", "android")
+                val statusBarPx = if (statusBarResId > 0) {
+                    resources.getDimensionPixelSize(statusBarResId)
+                } else {
+                    (28 * density).toInt()
+                }
                 val tv = overlayView ?: TextView(this).apply {
-                    textSize = 13f
+                    textSize = 12f
+                    alpha = 0.90f
                     setTextColor(Color.WHITE)
                     setTypeface(typeface, android.graphics.Typeface.BOLD)
-                    val padH = (12 * density).toInt()
-                    val padV = (5 * density).toInt()
+                    val padH = (10 * density).toInt()
+                    val padV = (4 * density).toInt()
                     setPadding(padH, padV, padH, padV)
                     background = GradientDrawable().apply {
-                        cornerRadius = 20f * density
-                        setColor(Color.parseColor("#E6DC2626"))
-                    }
-                    setOnClickListener {
-                        stopAutoRecording()
+                        cornerRadius = 18f * density
+                        setColor(Color.parseColor("#CCDC2626"))
                     }
                     val params = WindowManager.LayoutParams(
                         WindowManager.LayoutParams.WRAP_CONTENT,
                         WindowManager.LayoutParams.WRAP_CONTENT,
                         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                         PixelFormat.TRANSLUCENT
                     ).apply {
-                        gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                        y = (10 * density).toInt()
+                        gravity = Gravity.TOP or Gravity.END
+                        x = (10 * density).toInt()
+                        y = statusBarPx + (6 * density).toInt()
                     }
                     wm.addView(this, params)
                     overlayView = this
                 }
                 val timer = CallTitleParser.formatDuration(elapsedSec.toDouble())
                 tv.text = if (isSilenced) {
-                    "● Ghi ($timer) ⚠ Bật loa ngoài"
+                    "● Ghi $timer ⚠ Loa ngoài"
                 } else {
-                    "● Đang ghi Zalo $timer (Chạm dừng)"
+                    "● Ghi Zalo $timer"
                 }
             } catch (_: Exception) {
             }
@@ -424,13 +384,24 @@ class ZaloCallAccessibilityService : AccessibilityService() {
     }
 
     fun removeOverlaySafely() {
-        handler.post {
-            val tv = overlayView ?: return@post
+        val detachTask = Runnable {
+            val tv = overlayView ?: return@Runnable
             overlayView = null
-            runCatching {
+            try {
                 val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-                wm.removeViewImmediate(tv)
+                if (tv.isAttachedToWindow) {
+                    wm.removeViewImmediate(tv)
+                } else {
+                    wm.removeView(tv)
+                }
+            } catch (_: IllegalArgumentException) {
+            } catch (_: Exception) {
             }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            detachTask.run()
+        } else {
+            handler.post(detachTask)
         }
     }
 
@@ -517,6 +488,10 @@ class ZaloCallAccessibilityService : AccessibilityService() {
 
         fun hideActiveOverlay() {
             activeInstanceRef?.get()?.removeOverlaySafely()
+        }
+
+        fun onManualStopRequested() {
+            activeInstanceRef?.get()?.handleManualStopRequested()
         }
     }
 }

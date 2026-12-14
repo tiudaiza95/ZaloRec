@@ -6,10 +6,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.File
+import java.io.IOException
 import java.io.OutputStream
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 data class AiAnalysisResult(
     val summary: String,
@@ -111,7 +116,7 @@ object GeminiAiClient {
                 parseSections(text, modelUsed)
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(RuntimeException(friendlyErrorMessage(e), e))
         } finally {
             uploadedFileName?.let { name ->
                 runCatching { deleteRemoteFile(key, name) }
@@ -177,7 +182,7 @@ object GeminiAiClient {
                     // On 404 / 429 / 500 / 503 try next fallback model
                 }
             } catch (e: Exception) {
-                lastError = e
+                lastError = RuntimeException(friendlyErrorMessage(e), e)
             } finally {
                 conn.disconnect()
             }
@@ -234,6 +239,7 @@ object GeminiAiClient {
 
     private fun waitUntilFileActive(apiKey: String, fileName: String) {
         val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+        var lastState = ""
         repeat(15) {
             val conn = (URL("https://generativelanguage.googleapis.com/v1beta/$fileName?key=$encodedKey")
                 .openConnection() as HttpURLConnection).apply {
@@ -248,9 +254,29 @@ object GeminiAiClient {
             } finally {
                 conn.disconnect()
             }
-            if (state == "ACTIVE" || state.isBlank()) return
+            lastState = state
+            if (state == "ACTIVE") return
             if (state == "FAILED") throw RuntimeException("Gemini xử lý file âm thanh thất bại.")
             Thread.sleep(1500)
+        }
+        if (lastState == "PROCESSING" || lastState.isNotBlank()) {
+            throw RuntimeException("Gemini mất quá lâu để xử lý file ghi âm. Vui lòng thử lại.")
+        }
+    }
+
+    internal fun friendlyErrorMessage(e: Throwable): String {
+        return when (e) {
+            is SocketTimeoutException ->
+                "Quá thời gian chờ phản hồi từ Gemini. Hãy kiểm tra Wi-Fi/4G và thử lại."
+            is UnknownHostException, is ConnectException ->
+                "Không kết nối được tới máy chủ Gemini. Hãy kiểm tra mạng internet."
+            is SSLException ->
+                "Lỗi kết nối bảo mật tới Gemini. Hãy kiểm tra ngày giờ hệ thống và mạng."
+            is InterruptedException ->
+                "Yêu cầu phân tích AI đã bị gián đoạn."
+            is IOException ->
+                "Lỗi truyền dữ liệu tới máy chủ Gemini. Hãy kiểm tra kết nối mạng."
+            else -> e.message?.takeIf { it.isNotBlank() } ?: "Đã xảy ra lỗi khi gọi Gemini AI."
         }
     }
 
