@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_marginBottom="12dp"
@@ -9,119 +8,94 @@
     app:cardElevation="1dp"
     app:strokeColor="@color/border_card"
     app:strokeWidth="1dp">
-
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:padding="16dp">
-
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal">
-
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:orientation="vertical">
-
                 <TextView
                     android:id="@+id/tvItemCaller"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Tên người gọi"
                     android:textColor="@color/text_primary"
                     android:textSize="20sp"
                     android:textStyle="bold" />
-
                 <TextView
                     android:id="@+id/tvItemMeta"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="14:30 12/12 • 03:25"
                     android:textColor="@color/text_secondary"
-                    android:textSize="15sp" />
+                    android:textSize="16sp" />
             </LinearLayout>
-
             <ImageButton
                 android:id="@+id/btnItemStar"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Đánh dấu quan trọng"
+                android:contentDescription="@string/btn_item_star_description"
                 android:src="@drawable/ic_star_outline"
                 app:tint="@color/star_gold" />
-
             <ImageButton
                 android:id="@+id/btnItemMore"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Tùy chọn thêm"
+                android:contentDescription="@string/btn_item_more_description"
                 android:src="@drawable/ic_more"
                 app:tint="@color/text_secondary" />
         </LinearLayout>
-
         <TextView
             android:id="@+id/tvItemBadges"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="Cuộc gọi thoại"
             android:textColor="@color/brand_blue_dark"
-            android:textSize="14sp"
+            android:textSize="16sp"
             android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvItemPreview"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:ellipsize="end"
-            android:maxLines="2"
-            android:textColor="@color/text_muted"
-            android:textSize="15sp"
-            android:visibility="gone" />
-
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:orientation="horizontal">
-
+            android:orientation="vertical">
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnItemPlay"
                 style="@style/ZaloRec.BigButton"
-                android:layout_width="0dp"
-                android:layout_height="50dp"
-                android:layout_marginEnd="8dp"
-                android:layout_weight="1"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
                 android:backgroundTint="@color/brand_blue"
-                android:text="NGHE LẠI"
+                android:text="@string/btn_item_play"
                 android:textColor="@android:color/white"
                 android:textSize="16sp"
                 app:icon="@drawable/ic_play"
                 app:iconGravity="textStart"
-                app:iconTint="@android:color/white" />
-
+                app:iconTint="@android:color/white"
+                android:minHeight="56dp"
+                android:singleLine="false" />
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnItemShare"
                 style="@style/ZaloRec.BigButton"
-                android:layout_width="0dp"
-                android:layout_height="50dp"
-                android:layout_weight="1"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
                 android:backgroundTint="@color/share_green"
-                android:text="GỬI ZALO"
+                android:text="@string/btn_share_audio"
                 android:textColor="@android:color/white"
                 android:textSize="16sp"
                 app:icon="@drawable/ic_share"
                 app:iconGravity="textStart"
-                app:iconTint="@android:color/white" />
+                app:iconTint="@android:color/white"
+                android:minHeight="56dp"
+                android:singleLine="false" />
         </LinearLayout>
-
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>

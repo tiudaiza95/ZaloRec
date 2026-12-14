@@ -30,7 +30,9 @@ data class CallSignals(
  */
 object CallLifecyclePolicy {
 
-    const val DEFAULT_END_GRACE_MS = 3000L
+    // Two missed polls plus up to one interval before the first miss (< 3 s).
+    const val WATCHDOG_MS = 900L
+    const val DEFAULT_END_GRACE_MS = 1700L
 
     fun shouldStartAutoRecord(
         signals: CallSignals,
@@ -41,6 +43,17 @@ object CallLifecyclePolicy {
             signals.hasExternalVoipMic ||
             (signals.hasVoipPlayback && signals.inCommMode)
     }
+
+    fun blockedAction(automatic: Boolean, connected: Boolean) = when {
+        !automatic -> BlockedAction.SHOW_ERROR
+        connected -> BlockedAction.ACCESSIBILITY
+        else -> BlockedAction.PROMPT
+    }
+
+    fun needsAccessibility(sdk: Int, connected: Boolean) = sdk >= 34 && !connected
+
+    fun shouldDiscardShortSegment(automatic: Boolean, enabled: Boolean, durationSec: Double, minSeconds: Int) =
+        automatic && enabled && durationSec < minSeconds
 
     fun shouldClearManualStop(signals: CallSignals): Boolean {
         return signals.hasEndedUiSignal || (!signals.hasRealCallEvidence && !signals.inCommMode)
@@ -72,3 +85,5 @@ object CallLifecyclePolicy {
         }
     }
 }
+
+enum class BlockedAction { ACCESSIBILITY, PROMPT, SHOW_ERROR }

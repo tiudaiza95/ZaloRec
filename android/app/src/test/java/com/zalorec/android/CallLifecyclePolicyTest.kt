@@ -3,6 +3,8 @@ package com.zalorec.android
 import android.content.pm.ServiceInfo
 import android.os.Build
 import com.zalorec.android.service.CallRecordingService
+import com.zalorec.android.service.VoipAudioMonitor
+import com.zalorec.android.service.VoipAudioMonitor.MonitorOwner
 import com.zalorec.android.util.CallLifecyclePolicy
 import com.zalorec.android.util.CallSignals
 import com.zalorec.android.util.OngoingDecision
@@ -13,6 +15,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CallLifecyclePolicyTest {
+
+    @Test
+    fun accessibilityKeepsPriorityAndOnlyLiveStandbyCanResume() {
+        val listeners = VoipAudioMonitor.Listeners()
+        val snap = VoipAudioMonitor.AudioCallSnapshot(false, false, false)
+        val received = mutableListOf<String>()
+        listeners.attach(MonitorOwner.STANDBY_FALLBACK) { received.add("old") }
+        listeners.attach(MonitorOwner.ACCESSIBILITY) { received.add("accessibility") }
+        listeners.current?.invoke(snap)
+        listeners.attach(MonitorOwner.STANDBY_FALLBACK) { received.add("standby") }
+        listeners.current?.invoke(snap)
+        listeners.detach(MonitorOwner.ACCESSIBILITY)
+        listeners.current?.invoke(snap)
+        listeners.attach(MonitorOwner.ACCESSIBILITY) { received.add("accessibility") }
+        listeners.detach(MonitorOwner.STANDBY_FALLBACK)
+        listeners.current?.invoke(snap)
+        listeners.detach(MonitorOwner.ACCESSIBILITY)
+        assertEquals(listOf("accessibility", "accessibility", "standby", "accessibility"), received)
+        assertEquals(null, listeners.current)
+    }
 
     @Test
     fun neverStartsDuringRingtoneEvenWithVoipAudioOrControls() {
@@ -148,5 +170,35 @@ class CallLifecyclePolicyTest {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
             CallRecordingService.resolveForegroundServiceType(Build.VERSION_CODES.UPSIDE_DOWN_CAKE, true)
         )
+    }
+
+    @Test
+    fun shortSegmentCutoffAppliesOnlyToAutomaticRecordingsWithFilterEnabled() {
+        assertTrue(CallLifecyclePolicy.shouldDiscardShortSegment(true, true, 4.99, 5))
+        assertFalse(CallLifecyclePolicy.shouldDiscardShortSegment(true, true, 5.0, 5))
+        assertFalse(CallLifecyclePolicy.shouldDiscardShortSegment(false, true, 1.0, 5))
+        assertFalse(CallLifecyclePolicy.shouldDiscardShortSegment(true, false, 1.0, 5))
+    }
+
+    @Test
+    fun manualStopSurvivesLastAudioCallbackUntilModeIsIdleWithoutUi() {
+        var blocked = true
+        val listeners = VoipAudioMonitor.Listeners()
+        val calls = mutableListOf<Boolean>()
+        val evaluate: (VoipAudioMonitor.AudioCallSnapshot) -> Unit = { snap ->
+            val signals = CallSignals(false, false, false, snap.hasVoipPlayback,
+                snap.hasExternalVoipMic, snap.inCommMode)
+            if (CallLifecyclePolicy.shouldClearManualStop(signals)) blocked = false
+            calls.add(CallLifecyclePolicy.shouldStartAutoRecord(signals, blocked))
+        }
+        listeners.attach(MonitorOwner.ACCESSIBILITY, evaluate)
+        listeners.attach(MonitorOwner.STANDBY_FALLBACK) { error("Standby stole the callback") }
+        listeners.current!!.invoke(VoipAudioMonitor.AudioCallSnapshot(true, true, true))
+        listeners.current!!.invoke(VoipAudioMonitor.AudioCallSnapshot(false, false, true))
+        assertTrue(blocked)
+        evaluate(VoipAudioMonitor.AudioCallSnapshot(false, false, false))
+        assertFalse(blocked)
+        listeners.current!!.invoke(VoipAudioMonitor.AudioCallSnapshot(true, true, true))
+        assertEquals(listOf(false, false, false, true), calls)
     }
 }

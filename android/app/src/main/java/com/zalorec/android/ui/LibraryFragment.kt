@@ -1,13 +1,16 @@
 package com.zalorec.android.ui
 
 import android.os.Bundle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Job
 import android.text.Editable
-import android.text.InputType
 import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.EditText
 import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.fragment.app.Fragment
@@ -27,6 +30,7 @@ class LibraryFragment : Fragment() {
     private val binding get() = _binding!!
 
     private lateinit var repo: RecordingRepository
+    private var reloadJob: Job? = null
     private lateinit var adapter: RecordingAdapter
     private var allItems: List<RecordingItem> = emptyList()
     private var currentFilter: LibraryFilter = LibraryFilter.ALL
@@ -46,14 +50,13 @@ class LibraryFragment : Fragment() {
 
         adapter = RecordingAdapter(
             onPlayClick = { item ->
-                PlayerBottomSheetDialog.newInstance(item) { reloadRecordings() }
-                    .show(parentFragmentManager, "player")
+                PlayerBottomSheetDialog.open(parentFragmentManager, item)
             },
             onShareClick = { item ->
-                ShareHelper.shareAudioToZaloOrChooser(requireContext(), item, preferZalo = true)
+                ShareHelper.shareAudioToZaloOrChooser(requireContext(), item)
             },
             onStarClick = { item ->
-                repo.toggleFavorite(item)
+                runCatching { repo.toggleFavorite(item) }.onFailure { showStorageError() }
                 reloadRecordings()
             },
             onMoreClick = { item, anchor ->
@@ -83,7 +86,7 @@ class LibraryFragment : Fragment() {
         }
 
         RecordingSessionController.state.observe(viewLifecycleOwner) { st ->
-            if (!st.isRecording && st.lastSavedItem != null) {
+            if (st.lastSavedNotice.isNotEmpty()) {
                 reloadRecordings()
             }
         }
@@ -96,8 +99,13 @@ class LibraryFragment : Fragment() {
 
     fun reloadRecordings() {
         if (!isAdded || _binding == null) return
-        allItems = repo.listRecordings()
-        applyFilter()
+        reloadJob?.cancel()
+        reloadJob = viewLifecycleOwner.lifecycleScope.launch {
+            allItems = withContext(Dispatchers.IO) {
+                repo.listRecordings().filterNot { it.file == RecordingSessionController.currentFile() }
+            }
+            applyFilter()
+        }
     }
 
     private fun applyFilter() {
@@ -113,26 +121,14 @@ class LibraryFragment : Fragment() {
 
     private fun showMoreMenu(item: RecordingItem, anchor: View) {
         val popup = PopupMenu(requireContext(), anchor)
-        popup.menu.add(0, 1, 0, "Nghe, xem ghi chú & Tóm tắt AI")
-        popup.menu.add(0, 2, 1, "Đổi tên người gọi")
-        popup.menu.add(0, 3, 2, "Gửi biên bản cuộc gọi")
-        popup.menu.add(0, 4, 3, "Lưu bản sao vào thư mục Nhạc")
-        popup.menu.add(0, 5, 4, "Xóa bản ghi")
+        popup.menu.add(0, 1, 0, "Nghe lại")
+        popup.menu.add(0, 2, 1, "Đổi tên")
+        popup.menu.add(0, 3, 2, "Xóa bản ghi")
         popup.setOnMenuItemClickListener { menuItem ->
             when (menuItem.itemId) {
-                1 -> PlayerBottomSheetDialog.newInstance(item) { reloadRecordings() }
-                    .show(parentFragmentManager, "player")
+                1 -> PlayerBottomSheetDialog.open(parentFragmentManager, item)
                 2 -> promptRename(item)
-                3 -> ShareHelper.shareMinutesText(requireContext(), repo, item)
-                4 -> {
-                    val uri = RecordingRepository.exportToPublicMusic(requireContext(), item)
-                    Toast.makeText(
-                        requireContext(),
-                        if (uri != null) "Đã lưu vào thư mục Music/ZaloRec trên máy." else "Không xuất được ra thư mục Nhạc.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-                5 -> confirmDelete(item)
+                3 -> confirmDelete(item)
             }
             true
         }
@@ -140,8 +136,8 @@ class LibraryFragment : Fragment() {
     }
 
     private fun promptRename(item: RecordingItem) {
-        RenameCallerDialog.show(requireContext(), item.callerName) { newName ->
-            repo.renameRecording(item, newName)
+        RenameCallerDialog.show(requireContext(), viewLifecycleOwner, item.callerName) { newName ->
+            runCatching { repo.renameRecording(item, newName) }.onFailure { showStorageError() }
             reloadRecordings()
         }
     }
@@ -151,14 +147,20 @@ class LibraryFragment : Fragment() {
             .setTitle("Xóa bản ghi âm này?")
             .setMessage("Bản ghi \"${item.callerName}\" sẽ bị xóa vĩnh viễn khỏi máy.")
             .setPositiveButton("XÓA BẢN GHI") { _, _ ->
-                repo.deleteRecording(item)
+                if (!runCatching { repo.deleteRecording(item) }.getOrDefault(false)) showStorageError()
                 reloadRecordings()
             }
             .setNegativeButton("Hủy bỏ", null)
-            .show()
+            .create().showUntilDestroyed(viewLifecycleOwner)
+    }
+
+    private fun showStorageError() {
+        Toast.makeText(requireContext(), "Không lưu được thay đổi. Hãy kiểm tra bộ nhớ.", Toast.LENGTH_LONG).show()
     }
 
     override fun onDestroyView() {
+        binding.rvRecordings.adapter = null
+        reloadJob = null
         _binding = null
         super.onDestroyView()
     }

@@ -1,17 +1,11 @@
 package com.zalorec.android.data
 
-import android.content.ContentValues
 import android.content.Context
-import android.net.Uri
-import android.os.Build
 import android.os.Environment
-import android.provider.MediaStore
 import com.zalorec.android.model.CallType
 import com.zalorec.android.model.LibraryFilter
 import com.zalorec.android.model.RecordingItem
-import com.zalorec.android.model.TimestampMark
 import com.zalorec.android.util.CallTitleParser
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
@@ -40,7 +34,7 @@ class RecordingRepository(val recordingsDir: File) {
             val stem = CallTitleParser.buildRecordingStem(callerName, epochMs)
             var candidate = File(recordingsDir, "$stem.$extension")
             var n = 2
-            while (candidate.exists()) {
+            while (candidate.exists() || sidecarFile(candidate).exists()) {
                 candidate = File(recordingsDir, "${stem}_$n.$extension")
                 n++
             }
@@ -50,14 +44,14 @@ class RecordingRepository(val recordingsDir: File) {
 
     fun sidecarFile(audioFile: File): File = File(audioFile.parentFile, "${audioFile.name}.json")
 
+    private fun audioFilesLocked() = recordingsDir.listFiles { file ->
+        file.isFile && !file.name.startsWith(".") && file.extension.lowercase(Locale.ROOT) in AUDIO_EXTENSIONS
+    }.orEmpty()
+
     fun listRecordings(): List<RecordingItem> {
         synchronized(lock) {
             if (!recordingsDir.exists()) return emptyList()
-            val files = recordingsDir.listFiles { file ->
-                file.isFile && !file.name.startsWith(".") &&
-                    file.extension.lowercase(Locale.ROOT) in AUDIO_EXTENSIONS
-            } ?: return emptyList()
-
+            val files = audioFilesLocked()
             return files
                 .sortedByDescending { it.lastModified() }
                 .map { loadItemLocked(it) }
@@ -78,7 +72,6 @@ class RecordingRepository(val recordingsDir: File) {
         startedAtMs: Long,
         endedAtMs: Long,
         durationSec: Double,
-        timestamps: List<TimestampMark>,
         audioSourceUsed: String,
         silentWarning: Boolean
     ): RecordingItem {
@@ -91,12 +84,8 @@ class RecordingRepository(val recordingsDir: File) {
                 put("ended_at", iso.format(Date(endedAtMs)))
                 put("duration", (durationSec * 100.0).toLong() / 100.0)
                 put("favorite", false)
-                put("note", "")
-                put("summary", "")
-                put("transcription", "")
                 put("audio_source", audioSourceUsed)
                 put("silent_warning", silentWarning)
-                put("timestamps", serializeTimestamps(timestamps))
             }
             writeJsonAtomicLocked(sidecarFile(audioFile), root)
             return loadItemLocked(audioFile)
@@ -106,38 +95,6 @@ class RecordingRepository(val recordingsDir: File) {
     fun toggleFavorite(item: RecordingItem): RecordingItem {
         return updateMetadata(item.file) { obj ->
             obj.put("favorite", !obj.optBoolean("favorite", false))
-        }
-    }
-
-    fun updateNote(item: RecordingItem, note: String): RecordingItem {
-        return updateMetadata(item.file) { obj ->
-            obj.put("note", note.trim())
-        }
-    }
-
-    fun addTimestamp(item: RecordingItem, timeSec: Double, label: String): RecordingItem {
-        return updateMetadata(item.file) { obj ->
-            val current = parseTimestamps(obj.optJSONArray("timestamps")).toMutableList()
-            current.add(TimestampMark(timeSec.coerceAtLeast(0.0), label.trim().ifEmpty { "Điểm quan trọng" }))
-            current.sortBy { it.timeSec }
-            obj.put("timestamps", serializeTimestamps(current))
-        }
-    }
-
-    fun removeTimestamp(item: RecordingItem, index: Int): RecordingItem {
-        return updateMetadata(item.file) { obj ->
-            val current = parseTimestamps(obj.optJSONArray("timestamps")).toMutableList()
-            if (index in current.indices) {
-                current.removeAt(index)
-                obj.put("timestamps", serializeTimestamps(current))
-            }
-        }
-    }
-
-    fun saveAiResult(item: RecordingItem, summary: String, transcription: String): RecordingItem {
-        return updateMetadata(item.file) { obj ->
-            obj.put("summary", summary.trim())
-            obj.put("transcription", transcription.trim())
         }
     }
 
@@ -153,7 +110,7 @@ class RecordingRepository(val recordingsDir: File) {
             var targetAudio = File(recordingsDir, "$newStem.$ext")
             if (targetAudio.absolutePath != item.file.absolutePath) {
                 var n = 2
-                while (targetAudio.exists()) {
+                while (targetAudio.exists() || sidecarFile(targetAudio).exists()) {
                     targetAudio = File(recordingsDir, "${newStem}_$n.$ext")
                     n++
                 }
@@ -161,7 +118,7 @@ class RecordingRepository(val recordingsDir: File) {
 
             val oldJson = sidecarFile(item.file)
             val newJson = sidecarFile(targetAudio)
-            val meta = readJsonLocked(oldJson)
+            val meta = readJsonLocked(oldJson) ?: error("Không đọc được thông tin bản ghi.")
             meta.put("caller_name", newCallerName.trim().ifEmpty { cleanName })
 
             var audioMoved = false
@@ -172,9 +129,12 @@ class RecordingRepository(val recordingsDir: File) {
                     item.file.copyTo(targetAudio, overwrite = false)
                     if (!targetAudio.isFile || targetAudio.length() != expectedSize) {
                         runCatching { targetAudio.delete() }
-                        return loadItemLocked(item.file)
+                        error("Không thể sao chép bản ghi.")
                     }
-                    item.file.delete()
+                    if (!item.file.delete()) {
+                        targetAudio.delete()
+                        error("Không thể đổi tên bản ghi.")
+                    }
                 }
                 audioMoved = true
             }
@@ -197,13 +157,14 @@ class RecordingRepository(val recordingsDir: File) {
 
     fun deleteRecording(item: RecordingItem): Boolean {
         synchronized(lock) {
-            val json = sidecarFile(item.file)
-            val audioDeleted = if (item.file.exists()) item.file.delete() else true
-            if (audioDeleted && json.exists()) {
-                json.delete()
-            }
-            return audioDeleted
+            return deleteFileLocked(item.file)
         }
+    }
+
+    private fun deleteFileLocked(file: File): Boolean {
+        if (file.exists() && !file.delete()) return false
+        sidecarFile(file).delete()
+        return true
     }
 
     /**
@@ -222,11 +183,12 @@ class RecordingRepository(val recordingsDir: File) {
                     runCatching { tmp.delete() }
                 }
             }
-            for (item in listRecordings()) {
-                if (item.favorite) continue
-                if (item.lastModifiedMs in 1 until cutoffMs) {
-                    if (deleteRecording(item)) removed++
-                }
+            for (file in audioFilesLocked()) {
+                if (file.lastModified() !in 1 until cutoffMs) continue
+                // A damaged sidecar may still belong to a favorite. Never guess in cleanup.
+                val meta = readJsonLocked(sidecarFile(file)) ?: continue
+                if (meta.optBoolean("favorite", false)) continue
+                if (deleteFileLocked(file)) removed++
             }
         }
         return removed
@@ -251,60 +213,17 @@ class RecordingRepository(val recordingsDir: File) {
                 buildString {
                     append(item.callerName).append(' ')
                     append(item.fileName).append(' ')
-                    append(item.note).append(' ')
-                    append(item.summary).append(' ')
-                    append(item.transcription).append(' ')
-                    item.timestamps.forEach { append(it.label).append(' ') }
                 }
             )
             tokens.all { searchable.contains(it) }
         }
     }
 
-    fun totalStorageBytes(): Long {
-        synchronized(lock) {
-            if (!recordingsDir.exists()) return 0L
-            return recordingsDir.listFiles()
-                ?.filter { it.isFile && it.extension.lowercase(Locale.ROOT) in AUDIO_EXTENSIONS }
-                ?.sumOf { it.length() } ?: 0L
-        }
-    }
-
-    fun formatCallMinutes(item: RecordingItem): String = buildString {
-        appendLine("BIÊN BẢN CUỘC GỌI ZALO — ZALOREC")
-        appendLine("======================================")
-        appendLine("Người gọi   : ${item.callerName}")
-        appendLine("Loại cuộc gọi: ${item.callType.labelVi}")
-        appendLine("Thời gian   : ${item.startedAt.ifBlank { formatEpoch(item.lastModifiedMs) }}")
-        appendLine("Thời lượng  : ${CallTitleParser.formatDuration(item.durationSec)}")
-        if (item.note.isNotBlank()) {
-            appendLine()
-            appendLine("GHI CHÚ:")
-            appendLine(item.note)
-        }
-        if (item.timestamps.isNotEmpty()) {
-            appendLine()
-            appendLine("CÁC MỐC ĐÁNH DẤU:")
-            for (mark in item.timestamps) {
-                appendLine("- [${CallTitleParser.formatDuration(mark.timeSec)}] ${mark.label}")
-            }
-        }
-        if (item.summary.isNotBlank()) {
-            appendLine()
-            appendLine("TÓM TẮT AI:")
-            appendLine(item.summary)
-        }
-        if (item.transcription.isNotBlank()) {
-            appendLine()
-            appendLine("NỘI DUNG CHÉP LỜI:")
-            appendLine(item.transcription)
-        }
-    }
-
     private fun updateMetadata(audioFile: File, mutator: (JSONObject) -> Unit): RecordingItem {
         synchronized(lock) {
             val json = sidecarFile(audioFile)
-            val obj = readJsonLocked(json)
+            check(audioFile.isFile) { "Không tìm thấy bản ghi." }
+            val obj = readJsonLocked(json) ?: error("Không đọc được thông tin bản ghi.")
             if (!obj.has("caller_name")) {
                 obj.put("caller_name", inferCallerFromFilename(audioFile.nameWithoutExtension))
             }
@@ -315,11 +234,10 @@ class RecordingRepository(val recordingsDir: File) {
     }
 
     private fun loadItemLocked(file: File): RecordingItem {
-        val meta = readJsonLocked(sidecarFile(file))
+        val meta = readJsonLocked(sidecarFile(file)) ?: JSONObject()
         val caller = meta.optString("caller_name").ifBlank { inferCallerFromFilename(file.nameWithoutExtension) }
         val callType = CallType.fromWire(meta.optString("call_type"))
         val started = meta.optString("started_at").ifBlank { formatEpoch(file.lastModified()) }
-        val ended = meta.optString("ended_at", "")
         val dur = meta.optDouble("duration", 0.0).takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0
         return RecordingItem(
             file = file,
@@ -327,25 +245,18 @@ class RecordingRepository(val recordingsDir: File) {
             callerName = caller,
             callType = callType,
             startedAt = started,
-            endedAt = ended,
             durationSec = dur,
             sizeBytes = file.length(),
-            lastModifiedMs = file.lastModified(),
             favorite = meta.optBoolean("favorite", false),
-            note = meta.optString("note", ""),
-            summary = meta.optString("summary", ""),
-            transcription = meta.optString("transcription", ""),
-            timestamps = parseTimestamps(meta.optJSONArray("timestamps")),
-            audioSourceUsed = meta.optString("audio_source", ""),
             silentWarning = meta.optBoolean("silent_warning", false)
         )
     }
 
-    private fun readJsonLocked(path: File): JSONObject {
+    private fun readJsonLocked(path: File): JSONObject? {
         return try {
-            if (!path.isFile) JSONObject() else JSONObject(path.readText(Charsets.UTF_8))
+            if (!path.exists()) JSONObject() else JSONObject(path.readText(Charsets.UTF_8))
         } catch (_: Exception) {
-            JSONObject()
+            null
         }
     }
 
@@ -353,41 +264,24 @@ class RecordingRepository(val recordingsDir: File) {
         if (target.parentFile?.exists() == false) {
             target.parentFile?.mkdirs()
         }
-        val tmp = File(target.parentFile, ".${target.name}.${UUID.randomUUID().toString().take(8)}.writing")
+        val tmp = File(target.parentFile, ".${UUID.randomUUID().toString().take(8)}.writing")
         try {
             tmp.writeText(data.toString(2), Charsets.UTF_8)
             if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
+                // Some filesystems cannot rename directly over a destination.
+                val backup = File(target.parentFile, tmp.name + ".bak")
+                check(target.isFile && target.renameTo(backup)) { "Không thể lưu thông tin bản ghi." }
+                if (!tmp.renameTo(target)) {
+                    backup.renameTo(target)
+                    error("Không thể lưu thông tin bản ghi.")
+                }
+                backup.delete()
             }
         } finally {
             if (tmp.exists()) {
                 tmp.delete()
             }
         }
-    }
-
-    private fun parseTimestamps(arr: JSONArray?): List<TimestampMark> {
-        if (arr == null) return emptyList()
-        val result = ArrayList<TimestampMark>(arr.length())
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val t = obj.optDouble("time", -1.0)
-            if (t >= 0.0 && !t.isNaN()) {
-                result.add(TimestampMark(t, obj.optString("label", "Điểm quan trọng")))
-            }
-        }
-        return result.sortedBy { it.timeSec }
-    }
-
-    private fun serializeTimestamps(list: List<TimestampMark>): JSONArray {
-        val arr = JSONArray()
-        for (mark in list) {
-            arr.put(JSONObject().apply {
-                put("time", (mark.timeSec * 100.0).toLong() / 100.0)
-                put("label", mark.label)
-            })
-        }
-        return arr
     }
 
     private fun inferCallerFromFilename(stem: String): String {
@@ -426,34 +320,6 @@ class RecordingRepository(val recordingsDir: File) {
             val mb = kb / 1024.0
             if (mb < 1024.0) return String.format(Locale.ROOT, "%.1f MB", mb)
             return String.format(Locale.ROOT, "%.2f GB", mb / 1024.0)
-        }
-
-        /**
-         * Exports a recording copy to the public Android `Music/ZaloRec` folder via MediaStore
-         * so it is visible in the phone's File Manager or Music app.
-         */
-        fun exportToPublicMusic(context: Context, item: RecordingItem): Uri? {
-            if (!item.file.isFile) return null
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
-            val values = ContentValues().apply {
-                put(MediaStore.Audio.Media.DISPLAY_NAME, item.fileName)
-                put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
-                put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/ZaloRec")
-                put(MediaStore.Audio.Media.IS_PENDING, 1)
-            }
-            val resolver = context.contentResolver
-            val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values) ?: return null
-            return try {
-                resolver.openOutputStream(uri)?.use { out ->
-                    item.file.inputStream().use { inp -> inp.copyTo(out) }
-                }
-                val doneValues = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
-                resolver.update(uri, doneValues, null, null)
-                uri
-            } catch (_: Exception) {
-                resolver.delete(uri, null, null)
-                null
-            }
         }
     }
 }

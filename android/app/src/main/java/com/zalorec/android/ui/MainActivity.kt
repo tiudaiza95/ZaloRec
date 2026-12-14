@@ -61,14 +61,21 @@ class MainActivity : AppCompatActivity() {
             homeFragment = (supportFragmentManager.findFragmentByTag("home") as? HomeFragment) ?: HomeFragment()
             libraryFragment = (supportFragmentManager.findFragmentByTag("library") as? LibraryFragment) ?: LibraryFragment()
             settingsFragment = (supportFragmentManager.findFragmentByTag("settings") as? SettingsFragment) ?: SettingsFragment()
-            activeFragment = when (binding.bottomNav.selectedItemId) {
-                R.id.nav_library -> libraryFragment
-                R.id.nav_settings -> settingsFragment
-                else -> homeFragment
+            activeFragment = listOf(homeFragment, libraryFragment, settingsFragment)
+                .firstOrNull { it.isAdded && !it.isHidden } ?: homeFragment
+            binding.bottomNav.selectedItemId = when (activeFragment) {
+                libraryFragment -> R.id.nav_library
+                settingsFragment -> R.id.nav_settings
+                else -> R.id.nav_home
             }
         }
 
+        supportFragmentManager.setFragmentResultListener(PlayerBottomSheetDialog.CHANGED, this) { _, _ ->
+            homeFragment.refreshAll()
+            libraryFragment.reloadRecordings()
+        }
         binding.bottomNav.setOnItemSelectedListener { item ->
+            if (supportFragmentManager.isStateSaved) return@setOnItemSelectedListener false
             val target = when (item.itemId) {
                 R.id.nav_library -> libraryFragment
                 R.id.nav_settings -> settingsFragment
@@ -89,12 +96,10 @@ class MainActivity : AppCompatActivity() {
             true
         }
 
-        handleIntentTab(intent)
+        if (savedInstanceState == null) handleIntentTab(intent)
 
-        if (!PermissionHelper.hasMicPermission(this) || !PermissionHelper.hasNotificationPermission(this)) {
+        if (!settings.permissionsRequested && (!PermissionHelper.hasMicPermission(this) || !PermissionHelper.hasNotificationPermission(this))) {
             requestCorePermissions()
-        } else {
-            ensureStandbyIfReady()
         }
 
         maybeSilentOtaCheck()
@@ -123,6 +128,12 @@ class MainActivity : AppCompatActivity() {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+        if (perms.any { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                settings.permissionsRequested && !shouldShowRequestPermissionRationale(it) }) {
+            PermissionHelper.openAppDetailsSettings(this)
+            return
+        }
+        settings.permissionsRequested = true
         permissionLauncher.launch(perms.toTypedArray())
     }
 
@@ -132,16 +143,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun ensureStandbyIfReady() {
-        if (PermissionHelper.isAccessibilityEnabled(this)) {
+    fun ensureStandbyIfReady() {
+        if (!PermissionHelper.hasMicPermission(this) || !settings.autoRecordZalo ||
+            com.zalorec.android.service.ZaloCallAccessibilityService.isServiceConnected
+        ) {
             if (RecordingSessionController.isStandbyActiveNow()) {
                 CallRecordingService.stopStandby(this)
             }
             return
         }
-        if (settings.autoRecordZalo &&
-            PermissionHelper.hasMicPermission(this) &&
-            !RecordingSessionController.isStandbyActiveNow() &&
+        if (!RecordingSessionController.isStandbyActiveNow() &&
             !RecordingSessionController.isRecordingNow()
         ) {
             runCatching { CallRecordingService.startStandby(this) }
@@ -151,7 +162,7 @@ class MainActivity : AppCompatActivity() {
     private fun maybeSilentOtaCheck() {
         val now = System.currentTimeMillis()
         if (now - settings.lastUpdateCheckMs < SIX_HOURS_MS) return
-        val manifestUrl = settings.customUpdateUrl.ifBlank { BuildConfig.DEFAULT_UPDATE_URL }
+        val manifestUrl = BuildConfig.DEFAULT_UPDATE_URL
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
                 val check = AppUpdater.checkForUpdate(manifestUrl, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)

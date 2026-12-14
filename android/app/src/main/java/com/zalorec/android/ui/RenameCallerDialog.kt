@@ -1,6 +1,8 @@
 package com.zalorec.android.ui
 
 import android.content.Context
+import android.widget.ScrollView
+import androidx.lifecycle.LifecycleOwner
 import android.text.InputType
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -15,7 +17,7 @@ object RenameCallerDialog {
 
     private val QUICK_LABELS = listOf("Con trai", "Con gái", "Gia đình", "Bác sĩ", "Bạn bè")
 
-    fun show(context: Context, currentName: String, onSave: (String) -> Unit) {
+    fun show(context: Context, owner: LifecycleOwner, currentName: String, onSave: (String) -> Unit) {
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(44, 24, 44, 8)
@@ -34,7 +36,8 @@ object RenameCallerDialog {
         for (label in QUICK_LABELS) {
             val chip = Chip(context).apply {
                 text = label
-                textSize = 15f
+                textSize = 16f
+                setEnsureMinTouchTargetSize(true)
                 setOnClickListener {
                     input.setText(label)
                     input.setSelection(label.length)
@@ -47,8 +50,8 @@ object RenameCallerDialog {
         container.addView(input)
 
         MaterialAlertDialogBuilder(context)
-            .setTitle("Đổi tên người gọi (chạm nhanh hoặc gõ)")
-            .setView(container)
+            .setTitle("Đổi tên người gọi")
+            .setView(ScrollView(context).apply { addView(container) })
             .setPositiveButton("Lưu tên mới") { _, _ ->
                 val newName = input.text?.toString()?.trim().orEmpty()
                 if (newName.isNotEmpty()) {
@@ -56,6 +59,6 @@ object RenameCallerDialog {
                 }
             }
             .setNegativeButton("Hủy", null)
-            .show()
+            .create().showUntilDestroyed(owner)
     }
 }

@@ -112,4 +112,31 @@ class CallTitleParserTest {
         assertFalse(stem.contains("?"))
         assertTrue(stem.startsWith("Bố Mẹ Cần Nhắc - "))
     }
+
+    @Test
+    fun endCallButtonAndPhoneClockAreNotCallTransitions() {
+        val active = CallTitleParser.analyzeZaloScreen("com.zing.zalo", "InCallActivity",
+            listOf("Lan", "00:12", "Tắt mic", "Kết thúc cuộc gọi"), true)
+        assertTrue(active.isActiveCall)
+        assertFalse(active.isEndedSignal)
+        val ringing = CallTitleParser.analyzeZaloScreen("com.zing.zalo", "IncomingCall",
+            listOf("09:42", "Trả lời", "Từ chối", "Cuộc gọi đến"), true)
+        assertTrue(ringing.isRingingOnly)
+        assertFalse(ringing.isActiveCall)
+    }
+
+    @Test
+    fun unrelatedWindowCannotBeMistakenForZalo() {
+        assertFalse(CallTitleParser.isZaloPackage("com.zalorec.android"))
+        assertFalse(CallTitleParser.isZaloPackage("example.zalo"))
+        assertTrue(CallTitleParser.isZaloPackage("vn.com.vng.zavi"))
+    }
+
+    @Test
+    fun longUnicodeNamesLeaveSpaceForDateAndMetadata() {
+        val stem = CallTitleParser.buildRecordingStem("ấ".repeat(75) + "📞".repeat(30), 0L)
+        assertTrue((stem + "_9999.m4a.json").toByteArray().size <= 255)
+        val mixed = CallTitleParser.sanitizeCallerForFilename("a".repeat(79) + "📞")
+        assertEquals(mixed, mixed.toByteArray().toString(Charsets.UTF_8))
+    }
 }

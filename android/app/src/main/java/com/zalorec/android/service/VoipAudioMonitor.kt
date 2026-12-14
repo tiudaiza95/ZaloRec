@@ -31,17 +31,24 @@ object VoipAudioMonitor {
     private val lock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var currentOwner: MonitorOwner? = null
-    private var changeListener: ((AudioCallSnapshot) -> Unit)? = null
-    private var callbacksRegistered: Boolean = false
+    internal class Listeners {
+        private val byOwner = mutableMapOf<MonitorOwner, (AudioCallSnapshot) -> Unit>()
+
+        val current: ((AudioCallSnapshot) -> Unit)?
+            get() = byOwner[MonitorOwner.ACCESSIBILITY] ?: byOwner[MonitorOwner.STANDBY_FALLBACK]
+
+        fun attach(owner: MonitorOwner, listener: (AudioCallSnapshot) -> Unit) {
+            byOwner[owner] = listener
+        }
+
+        fun detach(owner: MonitorOwner) {
+            byOwner.remove(owner)
+        }
+    }
+
+    private val listeners = Listeners()
     private var playbackCallback: AudioManager.AudioPlaybackCallback? = null
     private var recordingCallback: AudioManager.AudioRecordingCallback? = null
-
-    @Volatile
-    private var hasVoipPlayback: Boolean = false
-
-    @Volatile
-    private var hasExternalVoipMic: Boolean = false
 
     fun attach(
         context: Context,
@@ -52,35 +59,28 @@ object VoipAudioMonitor {
         val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
         synchronized(lock) {
-            if (currentOwner == MonitorOwner.ACCESSIBILITY && owner == MonitorOwner.STANDBY_FALLBACK) {
-                return
-            }
-            currentOwner = owner
-            changeListener = onChanged
+            DiagnosticLog.init(appCtx.filesDir)
+            DiagnosticLog.monitor(owner, true)
+            listeners.attach(owner, onChanged)
 
-            if (!callbacksRegistered) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    val pbCb = object : AudioManager.AudioPlaybackCallback() {
-                        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
-                            hasVoipPlayback = configs?.any {
-                                it.audioAttributes.usage == AudioAttributes.USAGE_VOICE_COMMUNICATION
-                            } == true
-                            dispatchSnapshot(appCtx)
-                        }
-                    }
-                    playbackCallback = pbCb
-                    runCatching { am.registerAudioPlaybackCallback(pbCb, mainHandler) }
-                }
-
-                val recCb = object : AudioManager.AudioRecordingCallback() {
-                    override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>?) {
-                        hasExternalVoipMic = hasExternalVoiceComm(configs)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && playbackCallback == null) {
+                val pbCb = object : AudioManager.AudioPlaybackCallback() {
+                    override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
+                        if (playbackCallback !== this) return
                         dispatchSnapshot(appCtx)
                     }
                 }
-                recordingCallback = recCb
-                runCatching { am.registerAudioRecordingCallback(recCb, mainHandler) }
-                callbacksRegistered = true
+                runCatching { am.registerAudioPlaybackCallback(pbCb, mainHandler) }.onSuccess { playbackCallback = pbCb }
+            }
+
+            if (recordingCallback == null) {
+                val recCb = object : AudioManager.AudioRecordingCallback() {
+                    override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>?) {
+                        if (recordingCallback !== this) return
+                        dispatchSnapshot(appCtx)
+                    }
+                }
+                runCatching { am.registerAudioRecordingCallback(recCb, mainHandler) }.onSuccess { recordingCallback = recCb }
             }
         }
 
@@ -92,61 +92,40 @@ object VoipAudioMonitor {
         val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
         synchronized(lock) {
-            if (currentOwner != owner) return
-            currentOwner = null
-            changeListener = null
+            DiagnosticLog.monitor(owner, false)
+            listeners.detach(owner)
+            if (listeners.current != null) return
 
-            if (callbacksRegistered) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    playbackCallback?.let { runCatching { am.unregisterAudioPlaybackCallback(it) } }
-                    playbackCallback = null
-                }
-                recordingCallback?.let { runCatching { am.unregisterAudioRecordingCallback(it) } }
-                recordingCallback = null
-                callbacksRegistered = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                playbackCallback?.let { runCatching { am.unregisterAudioPlaybackCallback(it) } }
+                playbackCallback = null
             }
-            hasVoipPlayback = false
-            hasExternalVoipMic = false
+            recordingCallback?.let { runCatching { am.unregisterAudioRecordingCallback(it) } }
+            recordingCallback = null
         }
     }
 
     fun refreshSnapshot(context: Context): AudioCallSnapshot {
         val appCtx = context.applicationContext
         val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            hasVoipPlayback = runCatching {
+        val hasVoipPlayback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // SDK 34 exposes usage but no public per-player isActive or volume.
+            // Re-query the active list instead of trusting queued callback payloads.
+            runCatching {
                 am.activePlaybackConfigurations.any {
                     it.audioAttributes.usage == AudioAttributes.USAGE_VOICE_COMMUNICATION
                 }
-            }.getOrDefault(hasVoipPlayback)
-        }
-        hasExternalVoipMic = runCatching {
+            }.getOrDefault(false)
+        } else false
+        val hasExternalVoipMic = runCatching {
             hasExternalVoiceComm(am.activeRecordingConfigurations)
-        }.getOrDefault(hasExternalVoipMic)
+        }.getOrDefault(false)
 
         return AudioCallSnapshot(
             hasVoipPlayback = hasVoipPlayback,
             hasExternalVoipMic = hasExternalVoipMic,
             inCommMode = isInCommunicationMode(am)
         )
-    }
-
-    fun currentSnapshot(context: Context): AudioCallSnapshot {
-        val am = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        return AudioCallSnapshot(
-            hasVoipPlayback = hasVoipPlayback,
-            hasExternalVoipMic = hasExternalVoipMic,
-            inCommMode = isInCommunicationMode(am)
-        )
-    }
-
-    fun isInCommunicationMode(context: Context): Boolean {
-        return try {
-            val am = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            isInCommunicationMode(am)
-        } catch (_: Exception) {
-            false
-        }
     }
 
     private fun isInCommunicationMode(am: AudioManager): Boolean {
@@ -158,16 +137,26 @@ object VoipAudioMonitor {
     }
 
     private fun dispatchSnapshot(appCtx: Context) {
-        val listener = synchronized(lock) { changeListener } ?: return
-        listener.invoke(currentSnapshot(appCtx))
+        val listener = synchronized(lock) { listeners.current } ?: return
+        listener.invoke(refreshSnapshot(appCtx))
     }
 
     private fun hasExternalVoiceComm(configs: List<AudioRecordingConfiguration>?): Boolean {
         if (configs.isNullOrEmpty()) return false
         val ownSource = RecordingSessionController.activeCaptureSourceCode()
+        val ownSession = RecordingSessionController.activeCaptureSessionId()
         return configs.any { cfg ->
-            val src = cfg.clientAudioSource
-            src == MediaRecorder.AudioSource.VOICE_COMMUNICATION && src != ownSource
+            ExternalMic.matches(cfg.clientAudioSource, cfg.clientAudioSessionId, ownSource, ownSession,
+                Build.VERSION.SDK_INT >= 29 && cfg.isClientSilenced)
         }
+    }
+}
+
+internal object ExternalMic {
+    fun matches(source: Int, session: Int, ownSource: Int, ownSession: Int, silenced: Boolean): Boolean {
+        if (source != MediaRecorder.AudioSource.VOICE_COMMUNICATION || silenced) return false
+        // Some OEMs anonymize session IDs. A single indistinguishable stream is never proof.
+        if (ownSession > 0 && session > 0) return session != ownSession
+        return source != ownSource
     }
 }

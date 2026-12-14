@@ -1,28 +1,64 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ZaloRec</string>
-    <string name="app_title_header">ZaloRec — Ghi âm Zalo</string>
-
+    <string name="app_title_header">ZaloRec Lite</string>
     <string name="tab_record">Ghi âm</string>
     <string name="tab_library">Bản ghi</string>
     <string name="tab_settings">Cài đặt</string>
-
     <string name="accessibility_service_label">ZaloRec — Ghi âm cuộc gọi Zalo</string>
-    <string name="accessibility_service_description">Giúp ZaloRec nhận diện khi cuộc gọi thoại hoặc video Zalo thực sự kết nối và tự động dừng khi tắt máy, cho phép thu âm đồng thời rõ tiếng trên Android 10–16. Không đọc tin nhắn hay mật khẩu.</string>
-
+    <string name="accessibility_service_description">Nhận diện cuộc gọi và tên người gọi từ cửa sổ Zalo để tự ghi và dừng khi kết thúc. Bản ghi lưu trên máy.</string>
     <string name="notif_channel_rec_name">Ghi âm &amp; Trực cuộc gọi</string>
     <string name="notif_channel_rec_desc">Giữ ZaloRec chạy ổn định để tự động ghi cuộc gọi Zalo và hiện nút dừng nhanh.</string>
     <string name="notif_channel_prompt_name">Thông báo bản ghi &amp; cập nhật</string>
     <string name="notif_channel_prompt_desc">Báo khi cuộc gọi đã được lưu xong.</string>
-
     <string name="status_ready_title">Đang trực tự động ghi âm Zalo</string>
     <string name="status_ready_desc">Mỗi khi có cuộc gọi thoại hoặc video Zalo, ứng dụng sẽ tự ghi âm và lưu lại.</string>
     <string name="status_standby_paused_title">Đã cấp quyền ghi âm</string>
     <string name="status_standby_paused_desc">Bật chế độ trực bên dưới để tự động ghi cuộc gọi Zalo, hoặc bấm nút lớn để ghi ngay.</string>
-    <string name="status_setup_needed_title">Cần cho phép quyền Micro để ghi âm</string>
-    <string name="status_setup_needed_desc">Chỉ cần chạm 1 lần vào nút bên dưới và chọn Cho phép.</string>
-
+    <string name="status_setup_needed_title">Kiểm tra quyền ứng dụng</string>
+    <string name="status_setup_needed_desc">Cho phép dùng micro để ghi âm và bật thông báo để dừng nhanh.</string>
     <string name="btn_start_record">BẮT ĐẦU GHI ÂM</string>
     <string name="btn_stop_save">DỪNG &amp; LƯU</string>
-    <string name="btn_add_bookmark">ĐÁNH DẤU MỐC</string>
+    <string name="btn_player_star_description">Quan trọng</string>
+    <string name="seek_bar_player_description">Vị trí phát</string>
+    <string name="tv_pos_time">00:00</string>
+    <string name="btn_play_pause">Phát</string>
+    <string name="btn_back10">−10 s</string>
+    <string name="btn_back10_description">Tua lùi 10 giây</string>
+    <string name="btn_fwd10">+10 s</string>
+    <string name="btn_fwd10_description">Tua tới 10 giây</string>
+    <string name="btn_share_audio">Gửi qua Zalo</string>
+    <string name="btn_rename_rec">Đổi tên</string>
+    <string name="btn_delete_rec">Xóa bản ghi</string>
+    <string name="guide_title">Chuẩn bị ghi âm</string>
+    <string name="guide_permissions">1. Cho phép ZaloRec dùng micro và gửi thông báo để bạn có thể dừng ghi nhanh.</string>
+    <string name="guide_accessibility">2. Trong Trợ năng, chọn ZaloRec để nhận diện màn hình cuộc gọi Zalo. Chỉ bật nếu bạn đồng ý cho ứng dụng đọc nội dung cửa sổ Zalo.</string>
+    <string name="btn_guide_app_info">Thông tin ứng dụng</string>
+    <string name="btn_guide_accessibility">Mở Trợ năng</string>
+    <string name="guide_battery">3. Nếu máy thường tắt ZaloRec khi khóa màn hình, hãy kiểm tra cài đặt pin.</string>
+    <string name="btn_guide_battery">Mở cài đặt pin</string>
+    <string name="guide_consent">Hãy báo cho người cùng gọi trước khi ghi. Dùng loa ngoài giúp micro thu giọng bên kia rõ hơn. Kiểm tra lại âm thanh sau cuộc gọi đầu tiên.</string>
+    <string name="btn_update_action">CẬP NHẬT NGAY</string>
+    <string name="btn_update_later">Để sau</string>
+    <string name="btn_fix_mic">Cho phép micro và thông báo</string>
+    <string name="btn_fix_accessibility">Mở cài đặt Trợ năng</string>
+    <string name="btn_fix_battery">Kiểm tra cài đặt pin</string>
+    <string name="btn_open_guide">Hướng dẫn cấp quyền</string>
+    <string name="tv_timer">00:00:00</string>
+    <string name="switch_home_auto">Tự ghi cuộc gọi Zalo</string>
+    <string name="switch_home_speaker">Tự bật loa ngoài khi gọi</string>
+    <string name="tv_recent_header">Bản ghi gần đây nhất</string>
+    <string name="et_search">Tìm tên người gọi</string>
+    <string name="chip_all">Tất cả</string>
+    <string name="chip_video">Video</string>
+    <string name="chip_voice">Cuộc gọi thoại</string>
+    <string name="tv_empty_library">Chưa có bản ghi phù hợp.</string>
+    <string name="sw_ignore_short">Bỏ qua cuộc gọi ngắn</string>
+    <string name="settings_update_title">Cập nhật ứng dụng</string>
+    <string name="btn_check_update">Kiểm tra bản cập nhật mới</string>
+    <string name="settings_permissions_title">Quyền hệ thống &amp; Hướng dẫn</string>
+    <string name="btn_show_setup_guide">Mở hướng dẫn sử dụng nhanh</string>
+    <string name="btn_item_star_description">Đánh dấu quan trọng</string>
+    <string name="btn_item_more_description">Tùy chọn thêm</string>
+    <string name="btn_item_play">Nghe lại</string>
 </resources>

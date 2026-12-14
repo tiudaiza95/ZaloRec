@@ -2,36 +2,24 @@ package com.zalorec.android.ui
 
 import android.content.DialogInterface
 import android.media.MediaPlayer
-import android.media.PlaybackParams
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.SeekBar
 import android.widget.Toast
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
-import com.google.android.material.chip.Chip
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.zalorec.android.R
-import com.zalorec.android.ai.GeminiAiClient
 import com.zalorec.android.data.RecordingRepository
 import com.zalorec.android.databinding.DialogPlayerBinding
 import com.zalorec.android.model.RecordingItem
-import com.zalorec.android.security.SecretStore
 import com.zalorec.android.util.CallTitleParser
 import com.zalorec.android.util.ShareHelper
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 
 class PlayerBottomSheetDialog : BottomSheetDialogFragment() {
@@ -44,400 +32,230 @@ class PlayerBottomSheetDialog : BottomSheetDialogFragment() {
     private var mediaPlayer: MediaPlayer? = null
     private var isPrepared = false
     private var userSeeking = false
-    private val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f, 0.75f)
-    private var speedIndex = 0
+    private val handler = Handler(Looper.getMainLooper())
+    private var resumeMs = 0
+    private var autoPlay = true
 
-    var onLibraryMutated: (() -> Unit)? = null
-
-    private val progressHandler = Handler(Looper.getMainLooper())
-    private val progressRunnable = object : Runnable {
+    private val progress = object : Runnable {
         override fun run() {
-            val mp = mediaPlayer
-            val b = _binding
-            if (mp != null && isPrepared && b != null) {
-                try {
-                    val posMs = mp.currentPosition
-                    if (!userSeeking) {
-                        b.seekBarPlayer.progress = posMs
-                        b.tvPosTime.text = CallTitleParser.formatDuration(posMs / 1000.0)
-                    }
-                    if (mp.isPlaying) {
-                        progressHandler.postDelayed(this, 250L)
-                    }
-                } catch (_: Exception) {
-                }
+            withPlayer { mp ->
+                if (!userSeeking) showPosition(mp.currentPosition)
+                if (mp.isPlaying) handler.postDelayed(this, 250L)
             }
         }
     }
 
-    override fun onCreateView(
-        inflater: LayoutInflater,
-        container: ViewGroup?,
-        savedInstanceState: Bundle?
-    ): View {
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, saved: Bundle?): View {
         _binding = DialogPlayerBinding.inflate(inflater, container, false)
         return binding.root
     }
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
-        dialog?.setOnShowListener { dlg ->
-            val sheet = (dlg as? BottomSheetDialog)
-                ?.findViewById<FrameLayout>(com.google.android.material.R.id.design_bottom_sheet)
-            sheet?.let {
-                BottomSheetBehavior.from(it).state = BottomSheetBehavior.STATE_EXPANDED
-            }
-        }
-
-        val ctx = requireContext()
-        repo = RecordingRepository.defaultFor(ctx)
-        val path = arguments?.getString(ARG_FILE_PATH).orEmpty()
+    override fun onViewCreated(view: View, saved: Bundle?) {
+        repo = RecordingRepository.defaultFor(requireContext())
+        val path = saved?.getString(PATH) ?: arguments?.getString(PATH).orEmpty()
         val item = repo.findByFile(File(path))
         if (item == null) {
-            Toast.makeText(ctx, "Không tìm thấy file ghi âm.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(requireContext(), "Không tìm thấy bản ghi.", Toast.LENGTH_SHORT).show()
             dismissAllowingStateLoss()
             return
         }
-        currentItem = item
-
-        bindItemDetails(item)
-        setupMediaPlayer(item)
-        wireActions()
-    }
-
-    private fun bindItemDetails(item: RecordingItem) {
-        binding.tvPlayerCaller.text = item.callerName
-        val durStr = CallTitleParser.formatDuration(item.durationSec)
-        binding.tvPlayerSubtitle.text = "${item.callType.labelVi} • ${item.startedAt} • $durStr"
-        binding.btnPlayerStar.setImageResource(
-            if (item.favorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline
-        )
-        binding.etPlayerNote.setText(item.note)
-        binding.tvTotalTime.text = durStr
-
-        renderBookmarks(item)
-        renderAiText(item)
-    }
-
-    private fun renderBookmarks(item: RecordingItem) {
-        val marks = item.timestamps
-        if (marks.isEmpty()) {
-            binding.tvBookmarksHeader.visibility = View.GONE
-            binding.chipGroupBookmarks.visibility = View.GONE
-            return
-        }
-        binding.tvBookmarksHeader.visibility = View.VISIBLE
-        binding.chipGroupBookmarks.visibility = View.VISIBLE
-        binding.chipGroupBookmarks.removeAllViews()
-
-        for (mark in marks) {
-            val chip = Chip(requireContext()).apply {
-                text = "${CallTitleParser.formatDuration(mark.timeSec)} — ${mark.label}"
-                isClickable = true
-                setOnClickListener {
-                    seekToSeconds(mark.timeSec)
-                }
-            }
-            binding.chipGroupBookmarks.addView(chip)
-        }
-    }
-
-    private fun renderAiText(item: RecordingItem) {
-        if (!item.hasAi) {
-            binding.tvAiOutput.visibility = View.GONE
-            return
-        }
-        binding.tvAiOutput.visibility = View.VISIBLE
-        val sb = StringBuilder()
-        if (item.summary.isNotBlank()) {
-            sb.append("TÓM TẮT CUỘC GỌI:\n").append(item.summary).append("\n\n")
-        }
-        if (item.transcription.isNotBlank()) {
-            sb.append("CHÉP LỜI CHI TIẾT:\n").append(item.transcription)
-        }
-        binding.tvAiOutput.text = sb.toString().trim()
-    }
-
-    private fun setupMediaPlayer(item: RecordingItem) {
-        isPrepared = false
-        val mp = MediaPlayer()
-        mediaPlayer = mp
-        try {
-            mp.setDataSource(item.file.absolutePath)
-            mp.setOnPreparedListener { player ->
-                isPrepared = true
-                val durMs = player.duration.coerceAtLeast(1000)
-                binding.seekBarPlayer.max = durMs
-                binding.tvTotalTime.text = CallTitleParser.formatDuration(durMs / 1000.0)
-                togglePlayPause(startNow = true)
-            }
-            mp.setOnCompletionListener {
-                progressHandler.removeCallbacks(progressRunnable)
-                binding.seekBarPlayer.progress = 0
-                binding.tvPosTime.text = "00:00"
-                updatePlayButton(false)
-            }
-            mp.prepareAsync()
-        } catch (_: Exception) {
-            Toast.makeText(requireContext(), "Không thể phát file âm thanh này.", Toast.LENGTH_SHORT).show()
-        }
-
+        resumeMs = saved?.getInt(POSITION) ?: 0
+        autoPlay = saved == null
+        bindItem(item)
+        binding.btnPlayPause.setOnClickListener { withPlayer { play(it, !it.isPlaying) } }
+        binding.btnBack10.setOnClickListener { withPlayer { seek(it, it.currentPosition - 10_000) } }
+        binding.btnFwd10.setOnClickListener { withPlayer { seek(it, it.currentPosition + 10_000) } }
         binding.seekBarPlayer.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) {
-                    binding.tvPosTime.text = CallTitleParser.formatDuration(progress / 1000.0)
-                }
+            override fun onStartTrackingTouch(bar: SeekBar) { userSeeking = true }
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                if (fromUser) binding.tvPosTime.text = CallTitleParser.formatDuration(value / 1000.0)
             }
-
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {
-                userSeeking = true
-            }
-
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+            override fun onStopTrackingTouch(bar: SeekBar) {
                 userSeeking = false
-                if (isPrepared) {
-                    mediaPlayer?.seekTo(seekBar?.progress ?: 0)
-                }
+                withPlayer { seek(it, bar.progress) }
             }
         })
-    }
-
-    private fun wireActions() {
-        binding.btnPlayPause.setOnClickListener {
-            togglePlayPause(startNow = null)
-        }
-
-        binding.btnBack10.setOnClickListener {
-            val mp = mediaPlayer ?: return@setOnClickListener
-            if (!isPrepared) return@setOnClickListener
-            val target = (mp.currentPosition - 10_000).coerceAtLeast(0)
-            mp.seekTo(target)
-            binding.seekBarPlayer.progress = target
-            binding.tvPosTime.text = CallTitleParser.formatDuration(target / 1000.0)
-        }
-
-        binding.btnFwd10.setOnClickListener {
-            val mp = mediaPlayer ?: return@setOnClickListener
-            if (!isPrepared) return@setOnClickListener
-            val target = (mp.currentPosition + 10_000).coerceAtMost(mp.duration)
-            mp.seekTo(target)
-            binding.seekBarPlayer.progress = target
-            binding.tvPosTime.text = CallTitleParser.formatDuration(target / 1000.0)
-        }
-
-        binding.btnSpeed.setOnClickListener {
-            speedIndex = (speedIndex + 1) % speeds.size
-            val spd = speeds[speedIndex]
-            binding.btnSpeed.text = "Tốc độ: ${spd}x"
-            val mp = mediaPlayer
-            if (mp != null && isPrepared) {
-                try {
-                    val wasPlaying = mp.isPlaying
-                    mp.playbackParams = PlaybackParams().setSpeed(spd)
-                    if (!wasPlaying) mp.pause()
-                } catch (_: Exception) {
-                }
-            }
-        }
-
-        binding.btnPlayerStar.setOnClickListener {
-            val item = currentItem ?: return@setOnClickListener
-            val updated = repo.toggleFavorite(item)
-            currentItem = updated
-            bindItemDetails(updated)
-            onLibraryMutated?.invoke()
-        }
-
-        binding.btnMarkHere.setOnClickListener {
-            val item = currentItem ?: return@setOnClickListener
-            val posSec = if (isPrepared) ((mediaPlayer?.currentPosition ?: 0) / 1000.0) else 0.0
-            val updated = repo.addTimestamp(item, posSec, "Mốc ${CallTitleParser.formatDuration(posSec)}")
-            currentItem = updated
-            renderBookmarks(updated)
-            onLibraryMutated?.invoke()
-            Toast.makeText(requireContext(), "Đã đánh dấu mốc tại ${CallTitleParser.formatDuration(posSec)}", Toast.LENGTH_SHORT).show()
-        }
-
-        binding.btnSaveNote.setOnClickListener {
-            val item = currentItem ?: return@setOnClickListener
-            val noteText = binding.etPlayerNote.text?.toString().orEmpty()
-            val updated = repo.updateNote(item, noteText)
-            currentItem = updated
-            onLibraryMutated?.invoke()
-            Toast.makeText(requireContext(), "Đã lưu ghi chú.", Toast.LENGTH_SHORT).show()
-        }
-
-        binding.btnAnalyzeAi.setOnClickListener {
-            runAiAnalysis()
-        }
-
+        binding.btnPlayerStar.setOnClickListener { changeItem { repo.toggleFavorite(it) } }
         binding.btnShareAudio.setOnClickListener {
-            val item = currentItem ?: return@setOnClickListener
-            ShareHelper.shareAudioToZaloOrChooser(requireContext(), item, preferZalo = true)
+            currentItem?.let { ShareHelper.shareAudioToZaloOrChooser(requireContext(), it) }
         }
-
-        binding.btnShareMinutes.setOnClickListener {
-            val item = currentItem ?: return@setOnClickListener
-            ShareHelper.shareMinutesText(requireContext(), repo, item)
-        }
-
         binding.btnRenameRec.setOnClickListener {
-            promptRename()
+            val current = currentItem ?: return@setOnClickListener
+            RenameCallerDialog.show(requireContext(), viewLifecycleOwner, current.callerName) { name ->
+                // The prepared player holds an open descriptor that survives renaming.
+                changeItem { repo.renameRecording(it, name) }
+            }
         }
-
         binding.btnDeleteRec.setOnClickListener {
-            confirmDelete()
+            val current = currentItem ?: return@setOnClickListener
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Xóa vĩnh viễn bản ghi?")
+                .setMessage("Bạn sẽ không thể khôi phục bản ghi “" + current.callerName + "”.")
+                .setNegativeButton("Hủy", null)
+                .setPositiveButton("Xóa") { _, _ ->
+                    if (runCatching { repo.deleteRecording(current) }.getOrDefault(false)) {
+                        releasePlayer()
+                        notifyChange()
+                        dismissAllowingStateLoss()
+                    } else storageError()
+                }.create().showUntilDestroyed(viewLifecycleOwner)
         }
     }
 
-    private fun togglePlayPause(startNow: Boolean?) {
-        val mp = mediaPlayer ?: return
-        if (!isPrepared) return
-        val shouldPlay = startNow ?: !mp.isPlaying
-        if (shouldPlay) {
-            try {
-                val spd = speeds[speedIndex]
-                if (spd != 1.0f) {
-                    mp.playbackParams = PlaybackParams().setSpeed(spd)
+    private fun bindItem(item: RecordingItem) {
+        currentItem = item
+        binding.tvPlayerCaller.text = item.callerName
+        binding.tvPlayerSubtitle.text = item.callType.labelVi + " • " + item.startedAt
+        binding.btnPlayerStar.setImageResource(if (item.favorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline)
+        binding.btnPlayerStar.contentDescription = if (item.favorite) "Bỏ gắn sao" else "Gắn sao"
+        if (!isPrepared) binding.tvTotalTime.text = CallTitleParser.formatDuration(item.durationSec)
+    }
+
+    private fun changeItem(change: (RecordingItem) -> RecordingItem) {
+        val item = currentItem ?: return
+        runCatching { change(item) }.onSuccess {
+            bindItem(it)
+            notifyChange()
+        }.onFailure { storageError() }
+    }
+
+    private fun storageError() {
+        Toast.makeText(requireContext(), "Không lưu được thay đổi. Hãy kiểm tra bộ nhớ.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun notifyChange() = parentFragmentManager.setFragmentResult(CHANGED, Bundle())
+
+    override fun onStart() {
+        super.onStart()
+        (dialog as? BottomSheetDialog)?.behavior?.state = BottomSheetBehavior.STATE_EXPANDED
+        val item = currentItem ?: return
+        enableControls(false)
+        try {
+            val mp = MediaPlayer()
+            mediaPlayer = mp
+            mp.setOnErrorListener { player, _, _ ->
+                if (player === mediaPlayer) playbackError()
+                true
+            }
+            mp.setOnPreparedListener { player ->
+                if (player !== mediaPlayer || _binding == null) return@setOnPreparedListener
+                isPrepared = true
+                enableControls(true)
+                withPlayer {
+                    binding.seekBarPlayer.max = it.duration.coerceAtLeast(1)
+                    binding.tvTotalTime.text = CallTitleParser.formatDuration(it.duration / 1000.0)
+                    if (resumeMs > 0) seek(it, resumeMs)
+                    if (autoPlay) play(it, true) else updateButton(false)
+                    autoPlay = false
                 }
-                mp.start()
-                updatePlayButton(true)
-                progressHandler.removeCallbacks(progressRunnable)
-                progressHandler.post(progressRunnable)
-            } catch (_: Exception) {
             }
-        } else {
-            if (mp.isPlaying) {
-                mp.pause()
+            mp.setOnCompletionListener { player ->
+                if (player !== mediaPlayer || _binding == null) return@setOnCompletionListener
+                handler.removeCallbacks(progress)
+                showPosition(0)
+                updateButton(false)
             }
-            progressHandler.removeCallbacks(progressRunnable)
-            updatePlayButton(false)
+            mp.setDataSource(item.file.absolutePath)
+            mp.prepareAsync()
+        } catch (_: Exception) {
+            playbackError()
         }
     }
 
-    private fun seekToSeconds(sec: Double) {
+    private fun enableControls(enabled: Boolean) {
+        binding.btnPlayPause.isEnabled = enabled
+        binding.btnBack10.isEnabled = enabled
+        binding.btnFwd10.isEnabled = enabled
+        binding.seekBarPlayer.isEnabled = enabled
+    }
+
+    private fun withPlayer(action: (MediaPlayer) -> Unit) {
         val mp = mediaPlayer ?: return
-        if (!isPrepared) return
-        val targetMs = (sec * 1000.0).toInt().coerceIn(0, mp.duration)
-        mp.seekTo(targetMs)
-        binding.seekBarPlayer.progress = targetMs
-        binding.tvPosTime.text = CallTitleParser.formatDuration(targetMs / 1000.0)
-        if (!mp.isPlaying) togglePlayPause(startNow = true)
+        if (!isPrepared || _binding == null) return
+        try { action(mp) } catch (_: Exception) { playbackError() }
     }
 
-    private fun updatePlayButton(playing: Boolean) {
-        if (playing) {
-            binding.btnPlayPause.text = "TẠM DỪNG"
-            binding.btnPlayPause.icon = ContextCompat.getDrawable(requireContext(), R.drawable.ic_pause)
-        } else {
-            binding.btnPlayPause.text = "NGHE"
-            binding.btnPlayPause.icon = ContextCompat.getDrawable(requireContext(), R.drawable.ic_play)
+    private fun play(mp: MediaPlayer, start: Boolean) {
+        handler.removeCallbacks(progress)
+        if (start) {
+            mp.start()
+            handler.post(progress)
+        } else mp.pause()
+        updateButton(start)
+    }
+
+    private fun updateButton(playing: Boolean) {
+        binding.btnPlayPause.text = if (playing) "Tạm dừng" else "Phát"
+        binding.btnPlayPause.setIconResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+    }
+
+    private fun seek(mp: MediaPlayer, ms: Int) {
+        val target = ms.coerceIn(0, binding.seekBarPlayer.max)
+        mp.seekTo(target)
+        showPosition(target)
+    }
+
+    private fun showPosition(ms: Int) {
+        binding.seekBarPlayer.progress = ms
+        binding.tvPosTime.text = CallTitleParser.formatDuration(ms / 1000.0)
+    }
+
+    private fun playbackError() {
+        releasePlayer()
+        if (_binding == null) return
+        enableControls(false)
+        binding.btnPlayPause.text = "Không phát được bản ghi"
+    }
+
+    private fun releasePlayer() {
+        handler.removeCallbacks(progress)
+        val mp = mediaPlayer ?: return
+        mediaPlayer = null
+        isPrepared = false
+        userSeeking = false
+        try {
+            mp.setOnPreparedListener(null)
+            mp.setOnCompletionListener(null)
+            mp.setOnErrorListener(null)
+        } finally {
+            mp.release()
         }
     }
 
-    private fun runAiAnalysis() {
-        val item = currentItem ?: return
-        val ctx = requireContext()
-        val apiKey = SecretStore(ctx).loadGeminiApiKey()
-        if (apiKey.isBlank()) {
-            MaterialAlertDialogBuilder(ctx)
-                .setTitle("Chưa nhập khóa Gemini AI")
-                .setMessage("Để tóm tắt và chép lời cuộc gọi bằng AI, hãy nhờ con hoặc vào mục Cài đặt → Trợ lý AI Gemini để nhập API Key.")
-                .setPositiveButton("Đã hiểu", null)
-                .show()
-            return
-        }
-
-        binding.btnAnalyzeAi.isEnabled = false
-        binding.progressAi.visibility = View.VISIBLE
-        binding.btnAnalyzeAi.text = "AI đang nghe và chép lời..."
-
-        viewLifecycleOwner.lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                GeminiAiClient.analyzeRecording(apiKey, item.file, item.callerName, item.callType)
-            }
-            if (!isAdded || _binding == null) return@launch
-            binding.progressAi.visibility = View.GONE
-            binding.btnAnalyzeAi.isEnabled = true
-            binding.btnAnalyzeAi.text = "Tóm tắt & Chép lời bằng AI"
-
-            result.onSuccess { ai ->
-                val updated = repo.saveAiResult(item, ai.summary, ai.transcription)
-                currentItem = updated
-                renderAiText(updated)
-                onLibraryMutated?.invoke()
-                Toast.makeText(ctx, "Đã tóm tắt & chép lời xong (${ai.modelUsed})", Toast.LENGTH_SHORT).show()
-            }.onFailure { err ->
-                MaterialAlertDialogBuilder(ctx)
-                    .setTitle("Không phân tích được lúc này")
-                    .setMessage(err.message ?: "Vui lòng kiểm tra kết nối mạng và API Key.")
-                    .setPositiveButton("Đóng", null)
-                    .show()
-            }
-        }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(PATH, currentItem?.file?.absolutePath)
+        outState.putInt(POSITION, _binding?.seekBarPlayer?.progress ?: resumeMs)
     }
 
-    private fun promptRename() {
-        val item = currentItem ?: return
-        val ctx = requireContext()
-        RenameCallerDialog.show(ctx, item.callerName) { newName ->
-            val wasPlaying = mediaPlayer?.isPlaying == true
-            mediaPlayer?.release()
-            mediaPlayer = null
-            val updated = repo.renameRecording(item, newName)
-            currentItem = updated
-            bindItemDetails(updated)
-            setupMediaPlayer(updated)
-            if (!wasPlaying) updatePlayButton(false)
-            onLibraryMutated?.invoke()
-        }
-    }
-
-    private fun confirmDelete() {
-        val item = currentItem ?: return
-        val ctx = requireContext()
-        MaterialAlertDialogBuilder(ctx)
-            .setTitle("Xóa bản ghi âm này?")
-            .setMessage("Bản ghi \"${item.callerName}\" sẽ bị xóa khỏi điện thoại và không thể khôi phục.")
-            .setPositiveButton("XÓA BẢN GHI") { _, _ ->
-                mediaPlayer?.release()
-                mediaPlayer = null
-                repo.deleteRecording(item)
-                onLibraryMutated?.invoke()
-                dismissAllowingStateLoss()
-            }
-            .setNegativeButton("Hủy bỏ", null)
-            .show()
+    override fun onStop() {
+        resumeMs = _binding?.seekBarPlayer?.progress ?: resumeMs
+        autoPlay = false
+        releasePlayer()
+        super.onStop()
     }
 
     override fun onDismiss(dialog: DialogInterface) {
-        progressHandler.removeCallbacks(progressRunnable)
-        runCatching {
-            if (mediaPlayer?.isPlaying == true) mediaPlayer?.stop()
-            mediaPlayer?.release()
-        }
-        mediaPlayer = null
+        releasePlayer()
         super.onDismiss(dialog)
     }
 
     override fun onDestroyView() {
-        progressHandler.removeCallbacks(progressRunnable)
-        runCatching { mediaPlayer?.release() }
-        mediaPlayer = null
+        releasePlayer()
         _binding = null
         super.onDestroyView()
     }
 
     companion object {
-        private const val ARG_FILE_PATH = "arg_file_path"
+        const val CHANGED = "recordings_changed"
+        private const val PATH = "arg_file_path"
+        private const val POSITION = "position"
 
-        fun newInstance(item: RecordingItem, onMutated: (() -> Unit)? = null): PlayerBottomSheetDialog {
-            return PlayerBottomSheetDialog().apply {
-                arguments = Bundle().apply {
-                    putString(ARG_FILE_PATH, item.file.absolutePath)
-                }
-                onLibraryMutated = onMutated
-            }
+        fun open(manager: androidx.fragment.app.FragmentManager, item: RecordingItem) {
+            if (manager.isStateSaved || manager.findFragmentByTag("player") != null) return
+            PlayerBottomSheetDialog().apply {
+                arguments = Bundle().apply { putString(PATH, item.file.absolutePath) }
+            }.showNow(manager, "player")
         }
     }
 }

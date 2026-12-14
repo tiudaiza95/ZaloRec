@@ -16,6 +16,9 @@ import java.io.File
  */
 object UpdateInstaller {
 
+    internal fun isInstallableFile(file: File): Boolean =
+        file.isFile && file.extension.equals("apk", ignoreCase = true) && file.length() > 0
+
     fun canInstallPackages(context: Context): Boolean {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
             context.packageManager.canRequestPackageInstalls()
@@ -36,6 +39,7 @@ object UpdateInstaller {
      * returns `false` if user must first grant "Install unknown apps" in Settings (Settings screen opened).
      */
     fun launchApkInstall(activity: Activity, apkFile: File): Boolean {
+        require(isInstallableFile(apkFile)) { "Không tìm thấy gói cập nhật." }
         if (!canInstallPackages(activity)) {
             openUnknownSourcesSettings(activity)
             return false

@@ -1,20 +1,19 @@
 package com.zalorec.android.ui
 
 import android.os.Bundle
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Toast
+import com.zalorec.android.service.DiagnosticLog
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Toast
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.zalorec.android.BuildConfig
-import com.zalorec.android.ai.GeminiAiClient
 import com.zalorec.android.data.AppSettings
-import com.zalorec.android.data.RecordingRepository
 import com.zalorec.android.databinding.FragmentSettingsBinding
-import com.zalorec.android.model.AudioSourcePref
-import com.zalorec.android.security.SecretStore
 import com.zalorec.android.service.CallRecordingService
 import com.zalorec.android.update.AppUpdater
 import com.zalorec.android.update.UpdateCheckResult
@@ -29,8 +28,6 @@ class SettingsFragment : Fragment() {
     private val binding get() = _binding!!
 
     private lateinit var settings: AppSettings
-    private lateinit var secrets: SecretStore
-    private lateinit var repo: RecordingRepository
     private var suppressSwitch = false
 
     override fun onCreateView(
@@ -46,8 +43,6 @@ class SettingsFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         val ctx = requireContext()
         settings = AppSettings(ctx)
-        secrets = SecretStore(ctx)
-        repo = RecordingRepository.defaultFor(ctx)
 
         bindControls()
     }
@@ -66,7 +61,7 @@ class SettingsFragment : Fragment() {
             val ctx = requireContext()
             if (checked) {
                 if (PermissionHelper.hasMicPermission(ctx)) {
-                    CallRecordingService.startStandby(ctx)
+                    (activity as? MainActivity)?.ensureStandbyIfReady()
                 } else {
                     (activity as? MainActivity)?.requestCorePermissions()
                 }
@@ -82,64 +77,44 @@ class SettingsFragment : Fragment() {
             if (suppressSwitch) return@setOnCheckedChangeListener
             settings.ignoreShortCalls = checked
         }
-        binding.swVibrate.setOnCheckedChangeListener { _, checked ->
-            if (suppressSwitch) return@setOnCheckedChangeListener
-            settings.vibrateFeedback = checked
-        }
-
-        binding.btnAudioSource.setOnClickListener { pickAudioSource() }
         binding.btnRetention.setOnClickListener { pickRetentionDays() }
-        binding.btnShowSetupGuide.setOnClickListener { SetupGuideDialog.show(requireContext()) }
+        binding.btnShowSetupGuide.setOnClickListener { SetupGuideDialog.show(requireContext(), viewLifecycleOwner) }
         binding.btnCheckUpdate.setOnClickListener { checkForUpdatesNow() }
-
-        val savedKey = secrets.loadGeminiApiKey()
-        if (savedKey.isNotEmpty()) {
-            binding.etGeminiKey.setText(savedKey)
-            binding.tvKeyStatus.text = "Đã lưu khóa AI an toàn trên máy (mã hóa AES-256)."
-        } else {
-            binding.tvKeyStatus.text = "Chưa nhập khóa Gemini AI (không bắt buộc để ghi âm)."
+        val context = requireContext()
+        DiagnosticLog.init(context.filesDir)
+        binding.btnViewLog.setOnClickListener {
+            val text = DiagnosticLog.read()
+            val dialog = MaterialAlertDialogBuilder(context)
+                .setTitle("Nhật ký kỹ thuật")
+                .setMessage(text.ifBlank { "Chưa có sự kiện." })
+                .setNegativeButton("Đóng", null)
+            if (text.isNotBlank()) dialog.setPositiveButton("Sao chép") { _, _ ->
+                val copied = runCatching {
+                    context.getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("ZaloRec", text))
+                }.isSuccess
+                Toast.makeText(context, if (copied) "Đã sao chép nhật ký" else "Không thể sao chép",
+                    Toast.LENGTH_SHORT).show()
+            }
+            dialog.create().showUntilDestroyed(viewLifecycleOwner)
         }
-
-        binding.btnSaveKey.setOnClickListener {
-            val raw = binding.etGeminiKey.text?.toString().orEmpty().trim()
-            if (raw.isEmpty()) {
-                secrets.clearGeminiApiKey()
-                binding.tvKeyStatus.text = "Đã xóa khóa Gemini AI."
-                Toast.makeText(requireContext(), "Đã xóa khóa AI.", Toast.LENGTH_SHORT).show()
-            } else {
-                val ok = secrets.saveGeminiApiKey(raw)
-                binding.tvKeyStatus.text = if (ok) {
-                    "Đã mã hóa và lưu khóa AI thành công."
-                } else {
-                    "Không lưu được khóa trên thiết bị này."
+        binding.btnClearLog.setOnClickListener {
+            MaterialAlertDialogBuilder(context)
+                .setTitle("Xóa toàn bộ nhật ký kỹ thuật?")
+                .setMessage("Các bản ghi âm vẫn được giữ nguyên.")
+                .setPositiveButton("Xóa") { _, _ ->
+                    DiagnosticLog.clear()
+                    Toast.makeText(context, "Đã xóa nhật ký", Toast.LENGTH_SHORT).show()
                 }
-            }
+                .setNegativeButton("Hủy", null)
+                .create().showUntilDestroyed(viewLifecycleOwner)
         }
 
-        binding.btnTestKey.setOnClickListener {
-            val raw = binding.etGeminiKey.text?.toString().orEmpty().trim()
-                .ifEmpty { secrets.loadGeminiApiKey() }
-            if (raw.isEmpty()) {
-                Toast.makeText(requireContext(), "Vui lòng nhập API Key trước.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            binding.btnTestKey.isEnabled = false
-            binding.tvKeyStatus.text = "Đang kiểm tra kết nối Gemini..."
-            viewLifecycleOwner.lifecycleScope.launch {
-                val res = withContext(Dispatchers.IO) { GeminiAiClient.testApiKey(raw) }
-                if (!isAdded || _binding == null) return@launch
-                binding.btnTestKey.isEnabled = true
-                binding.tvKeyStatus.text = res.fold(
-                    onSuccess = { it },
-                    onFailure = { "Kiểm tra thất bại: ${it.message}" }
-                )
-            }
-        }
     }
 
     private fun checkForUpdatesNow() {
         val act = activity ?: return
-        val manifestUrl = settings.customUpdateUrl.ifBlank { BuildConfig.DEFAULT_UPDATE_URL }
+        val manifestUrl = BuildConfig.DEFAULT_UPDATE_URL
         binding.btnCheckUpdate.isEnabled = false
         binding.tvUpdateCheckStatus.text = "Đang kiểm tra bản mới..."
 
@@ -151,9 +126,9 @@ class SettingsFragment : Fragment() {
                 }
                 check
             }
-            if (!isAdded || _binding == null) return@launch
+            if (!isAdded || _binding == null || act.isFinishing || act.isDestroyed) return@launch
             binding.btnCheckUpdate.isEnabled = true
-            settings.lastUpdateCheckMs = System.currentTimeMillis()
+            if (result !is UpdateCheckResult.Error) settings.lastUpdateCheckMs = System.currentTimeMillis()
 
             when (result) {
                 is UpdateCheckResult.UpToDate -> {
@@ -175,16 +150,15 @@ class SettingsFragment : Fragment() {
         binding.swAutoRecord.isChecked = settings.autoRecordZalo
         binding.swAutoSpeaker.isChecked = settings.autoSpeakerphone
         binding.swIgnoreShort.isChecked = settings.ignoreShortCalls
-        binding.swVibrate.isChecked = settings.vibrateFeedback
         suppressSwitch = false
     }
 
     fun refreshSummaries() {
         if (!isAdded || _binding == null) return
         syncSwitches()
-        binding.btnAudioSource.text = "Nguồn thu âm: ${settings.audioSourcePref.labelVi}"
+        binding.swIgnoreShort.text = "Bỏ qua cuộc gọi dưới ${settings.minCallSeconds} giây"
         binding.btnRetention.text = "Tự dọn bản ghi cũ: ${formatRetention(settings.retentionDays)}"
-        binding.tvCurrentVersionInfo.text = "Phiên bản hiện tại: v${BuildConfig.VERSION_NAME} (Mã ${BuildConfig.VERSION_CODE})"
+        binding.tvCurrentVersionInfo.text = "ZaloRec Lite v${BuildConfig.VERSION_NAME}"
 
         val ctx = requireContext()
         val mic = if (PermissionHelper.hasMicPermission(ctx)) "✅ Đã bật" else "❌ Chưa bật"
@@ -194,24 +168,6 @@ class SettingsFragment : Fragment() {
         binding.tvPermissionSummary.text =
             "• Quyền Micro: $mic\n• Trợ năng thu âm Zalo: $acc\n• Quyền Thông báo: $notif\n• Chạy nền ổn định: $bat"
 
-        val totalSize = RecordingRepository.formatSize(repo.totalStorageBytes())
-        binding.tvAppFooter.text = "ZaloRec Android v${BuildConfig.VERSION_NAME} • Dung lượng bản ghi: $totalSize"
-    }
-
-    private fun pickAudioSource() {
-        val options = AudioSourcePref.entries.toTypedArray()
-        val labels = options.map { "${it.labelVi}\n(${it.descVi})" }.toTypedArray()
-        val currentIdx = options.indexOf(settings.audioSourcePref).coerceAtLeast(0)
-
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Chọn nguồn thu âm")
-            .setSingleChoiceItems(labels, currentIdx) { dialog, which ->
-                settings.audioSourcePref = options[which]
-                refreshSummaries()
-                dialog.dismiss()
-            }
-            .setNegativeButton("Đóng", null)
-            .show()
     }
 
     private fun pickRetentionDays() {
@@ -227,7 +183,7 @@ class SettingsFragment : Fragment() {
                 dialog.dismiss()
             }
             .setNegativeButton("Đóng", null)
-            .show()
+            .create().showUntilDestroyed(viewLifecycleOwner)
     }
 
     private fun formatRetention(days: Int): String {

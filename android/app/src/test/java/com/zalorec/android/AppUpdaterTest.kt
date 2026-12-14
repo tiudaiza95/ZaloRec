@@ -1,6 +1,7 @@
 package com.zalorec.android
 
 import com.zalorec.android.update.AppUpdater
+import com.zalorec.android.update.UpdateInstaller
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -127,5 +128,33 @@ class AppUpdaterTest {
         val deletedAll = AppUpdater.cleanupStaleUpdates(updatesDir)
         assertEquals(1, deletedAll)
         assertFalse(validApk.exists())
+    }
+
+    @Test
+    fun rejectsMalformedChecksumsBeforeDownload() {
+        val body = """{"version":"1.3.0","version_code":10300,"apk_url":"app.apk","apk_sha256":"BAD"}"""
+        assertNull(AppUpdater.parseReleaseJson(body))
+        assertNull(AppUpdater.parseReleaseJson(body.replace("BAD", "Z".repeat(64))))
+        assertNotNull(AppUpdater.parseReleaseJson(body.replace("BAD", "a".repeat(64))))
+    }
+
+    @Test
+    fun rejectsAmbiguousRedirectsAndNonstandardGithubPorts() {
+        val origin = "https://raw.githubusercontent.com/tiudaiza95/ZaloRec/main/android/version.json"
+        assertNull(AppUpdater.resolveAndValidateApkUrl(origin, "https://user@github.com/file.apk"))
+        assertNull(AppUpdater.resolveAndValidateApkUrl(origin, "https://github.com:8443/file.apk"))
+        assertNull(AppUpdater.resolveAndValidateApkUrl(origin, "https://github.com/file.apk#other"))
+    }
+
+    @Test
+    fun installerRejectsMissingEmptyAndPartialDownloads() {
+        val apk = tempFolder.newFile("update.apk")
+        val partial = tempFolder.newFile("update.apk.part").apply { writeText("partial") }
+        assertFalse(UpdateInstaller.isInstallableFile(partial))
+        assertFalse(UpdateInstaller.isInstallableFile(apk))
+        apk.writeText("ready")
+        assertTrue(UpdateInstaller.isInstallableFile(apk))
+        assertTrue(apk.delete())
+        assertFalse(UpdateInstaller.isInstallableFile(apk))
     }
 }

@@ -495,7 +495,7 @@ def build_report() -> str:
 
     # PHAN 5
     add(sep)
-    add('5. NHẬT KÝ TIẾN HÓA & PHÂN TÍCH LỖI THỰC TẾ TRÊN ANDROID (v1.0.0 -> v1.1.0 -> v1.2.0 -> v1.2.1)')
+    add('5. NHẬT KÝ TIẾN HÓA & PHÂN TÍCH LỖI THỰC TẾ TRÊN ANDROID (v1.0.0 -> v1.1.0 -> v1.2.0 -> v1.2.1 -> v1.3.0 Lite -> v1.3.1 Lite)')
     add(sep)
     add('* Phiên bản v1.0.0 (versionCode 10000):')
     add('  - Vấn đề gặp phải: Báo "Ứng dụng chưa được cài đặt" khi cài trên điện thoại thực tế.')
@@ -512,7 +512,7 @@ def build_report() -> str:
     add('    (2) Không tự tắt sau khi cúp máy -> Do phụ thuộc `AudioManager.MODE_IN_COMMUNICATION`, vốn bị giữ khóa bởi')
     add('        chính `setCommunicationDevice()` / loa ngoài của app trên Android 12–16.')
     add('')
-    add('* Phiên bản v1.2.0 (versionCode 10200 — Hiện tại):')
+    add('* Phiên bản v1.2.0 (versionCode 10200):')
     add('  - Fix lỗi (1) Im tiếng đàm thoại:')
     add('    + Phục hồi `ZaloCallAccessibilityService` với `AudioSource.VOICE_RECOGNITION` và cửa sổ nổi')
     add('      `TYPE_ACCESSIBILITY_OVERLAY` ("● Đang ghi Zalo 00:00") — đáp ứng đúng quy tắc *Accessibility Service UI on top*')
@@ -542,6 +542,25 @@ def build_report() -> str:
     add('    chỉ giữ `WakeLock` (3h) lúc đang ghi thực sự; khóa dùng chung theo thư mục trong `RecordingRepository`;')
     add('    `SecretStore` tự xử lý `KeyPermanentlyInvalidatedException`/`AEADBadTagException`; `AppUpdater` xác thực từng')
     add('    hop redirect 301/302/303/307/308 và tự dọn rác `.part`/APK cũ.')
+    add('')
+
+    add('* Phiên bản v1.3.0 Lite (versionCode 10300):')
+    add('  - Lược bỏ Gemini và kho khóa AI, đánh dấu mốc, ghi chú, biên bản, chỉnh tốc độ phát và xuất Music.')
+    add('  - Giữ nghe lại, tua 10 giây, gửi Zalo, đổi tên, gắn sao, tìm kiếm không dấu và xác nhận xóa.')
+    add('  - Giữ trường JSON cũ khi đổi tên hoặc gắn sao. Bỏ qua bản ghi gắn sao hoặc JSON lỗi khi tự dọn.')
+    add('  - Ưu tiên Trợ năng, phục hồi Standby và kiểm tra lại tín hiệu sau dừng tay khi màn hình tắt.')
+    add('  - Bảo toàn Phần 1 nếu Phần 2 quá ngắn. Giải phóng trình phát và hiển thị khi đóng hoặc xoay máy.')
+    add('  - Giới hạn nguồn cập nhật mặc định, kiểm tra SHA-256 và chữ ký phát hành v2 + v3.')
+    add('  - Bật R8, thu gọn tài nguyên và lọc vi/en. Giữ SDK 24/34/34 cùng mã ứng dụng để cài đè.')
+    add('')
+
+    add('* Phiên bản v1.3.1 Lite (versionCode 10301):')
+    add('  - Quét lại từng cửa sổ Zalo và âm thanh mỗi 900 ms khi chờ/ghi. Dừng ngay khi về chat hoặc có báo kết thúc.')
+    add('  - Bỏ qua lịch sử và ô nhập tin nhắn. Khi mất cả UI và âm thanh, chế độ đàm thoại không giữ phiên ghi.')
+    add('  - Tách chuông đến/đi, giữ tên lúc đổ chuông, xác nhận mic ngoài khi nhận cuộc gọi rồi tắt màn hình.')
+    add('  - Một chủ phiên ghi. Kiểm tra ID phiên micro, dọn overlay, thông báo, loa và WakeLock khi dừng.')
+    add('  - Thu gọn Home, thêm lối mở quyền bị hạn chế và thông báo chạm ghi khi Android chặn ghi nền.')
+    add('  - Cài đặt có nhật ký kỹ thuật cục bộ tối đa 100 dòng, dưới 32 KiB, không đưa tên hoặc tin nhắn vào log.')
     add('')
 
     # PHAN 6

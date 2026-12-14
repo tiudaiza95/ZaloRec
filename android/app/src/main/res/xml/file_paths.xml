@@ -3,16 +3,10 @@
     <external-files-path
         name="music_recordings"
         path="Music/ZaloRec/" />
-    <external-files-path
-        name="updates"
-        path="updates/" />
     <files-path
         name="internal_recordings"
         path="ZaloRec/" />
     <files-path
         name="internal_updates"
         path="updates/" />
-    <cache-path
-        name="shared_minutes"
-        path="share/" />
 </paths>

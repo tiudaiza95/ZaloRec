@@ -51,20 +51,11 @@ class RecordingAdapter(
             val badges = buildList {
                 add(item.callType.labelVi)
                 if (item.favorite) add("★ Quan trọng")
-                if (item.timestamps.isNotEmpty()) add("🚩 ${item.timestamps.size} mốc")
-                if (item.hasAi) add("✨ Đã tóm tắt AI")
                 if (item.silentWarning) add("⚠ Âm nhỏ")
             }
             binding.tvItemBadges.text = badges.joinToString("  •  ")
 
-            val preview = item.summary.ifBlank { item.note }.trim()
-            if (preview.isNotEmpty()) {
-                binding.tvItemPreview.visibility = View.VISIBLE
-                binding.tvItemPreview.text = preview
-            } else {
-                binding.tvItemPreview.visibility = View.GONE
-            }
-
+            binding.btnItemStar.contentDescription = if (item.favorite) "Bỏ gắn sao" else "Gắn sao"
             binding.root.setOnClickListener { onPlayClick(item) }
             binding.btnItemPlay.setOnClickListener { onPlayClick(item) }
             binding.btnItemShare.setOnClickListener { onShareClick(item) }

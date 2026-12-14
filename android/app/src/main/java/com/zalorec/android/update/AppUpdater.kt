@@ -27,6 +27,7 @@ object AppUpdater {
         "github-releases.githubusercontent.com"
     )
 
+    private val SHA256 = Regex("[0-9a-fA-F]{64}")
     private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
 
     fun parseReleaseJson(jsonText: String): AppReleaseInfo? {
@@ -38,7 +39,7 @@ object AppUpdater {
             val sha = obj.optString("apk_sha256").trim()
             val notes = obj.optString("notes").trim()
             val force = obj.optBoolean("force_update", false)
-            if (version.isEmpty() || code <= 0 || apkUrl.isEmpty()) null
+            if (version.isEmpty() || code <= 0 || apkUrl.isEmpty() || !SHA256.matches(sha)) null
             else AppReleaseInfo(version, code, apkUrl, sha, notes, force)
         } catch (_: Exception) {
             null
@@ -72,13 +73,14 @@ object AppUpdater {
         val scheme = candidateUri.scheme?.lowercase(Locale.ROOT) ?: return false
         val host = candidateUri.host?.lowercase(Locale.ROOT) ?: return false
 
+        if (candidateUri.userInfo != null || candidateUri.fragment != null) return false
         val isPrivateLan = isPrivateLanHost(host)
         if (scheme == "http" && !isPrivateLan) return false
         if (scheme != "https" && scheme != "http") return false
 
         val manifestHost = manifestUri.host?.lowercase(Locale.ROOT).orEmpty()
-        val sameAuthority = host == manifestHost && candidateUri.port == manifestUri.port
-        val trustedGitHub = scheme == "https" && host in TRUSTED_PUBLIC_HOSTS
+        val sameAuthority = host == manifestHost && candidateUri.port == manifestUri.port && scheme == manifestUri.scheme
+        val trustedGitHub = scheme == "https" && host in TRUSTED_PUBLIC_HOSTS && candidateUri.port in setOf(-1, 443)
         return sameAuthority || trustedGitHub
     }
 
@@ -117,6 +119,7 @@ object AppUpdater {
         return cleanupStaleUpdates(updatesDir)
     }
 
+    @Synchronized
     fun cleanupStaleUpdates(
         updatesDir: File,
         keepFile: File? = null,
@@ -173,10 +176,12 @@ object AppUpdater {
                     useCaches = false
                     setRequestProperty("Cache-Control", "no-store")
                 }
+                activeConn = conn
                 val code = conn.responseCode
                 if (code in REDIRECT_STATUS_CODES) {
                     val loc = conn.getHeaderField("Location").orEmpty()
                     conn.disconnect()
+                    activeConn = null
                     if (redirects >= 5) {
                         return UpdateCheckResult.Error("Chuyển hướng cập nhật vượt quá giới hạn.")
                     }
@@ -186,7 +191,6 @@ object AppUpdater {
                     redirects++
                     continue
                 }
-                activeConn = conn
                 break
             }
 
@@ -195,7 +199,17 @@ object AppUpdater {
             if (code !in 200..299) {
                 return UpdateCheckResult.Error("Không kiểm tra được bản mới (HTTP $code).")
             }
-            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                val buffer = CharArray(4096)
+                buildString {
+                    while (true) {
+                        val count = reader.read(buffer)
+                        if (count < 0) break
+                        require(length + count <= 128 * 1024)
+                        append(buffer, 0, count)
+                    }
+                }
+            }
             val release = parseReleaseJson(body)
                 ?: return UpdateCheckResult.Error("Dữ liệu phiên bản không hợp lệ.")
             if (!isNewerVersion(release.versionCode, currentVersionCode)) {
@@ -211,6 +225,7 @@ object AppUpdater {
         }
     }
 
+    @Synchronized
     fun downloadVerifiedApk(
         context: Context,
         manifestUrl: String,
@@ -218,6 +233,7 @@ object AppUpdater {
         expectedSha256: String,
         onProgress: (Int) -> Unit
     ): Result<File> {
+        if (!SHA256.matches(expectedSha256)) return Result.failure(IllegalArgumentException("Mã kiểm tra APK không hợp lệ."))
         val updatesDir = File(context.applicationContext.filesDir, "updates").apply { mkdirs() }
         val targetFile = File(updatesDir, "zalorec-update.apk")
         val partFile = File(updatesDir, "zalorec-update.apk.part")
@@ -247,10 +263,12 @@ object AppUpdater {
                     connectTimeout = 15_000
                     readTimeout = 60_000
                 }
+                activeConn = conn
                 val code = conn.responseCode
                 if (code in REDIRECT_STATUS_CODES) {
                     val loc = conn.getHeaderField("Location").orEmpty()
                     conn.disconnect()
+                    activeConn = null
                     if (loc.isBlank() || redirects >= 5) {
                         return Result.failure(RuntimeException("Chuyển hướng tải file không hợp lệ."))
                     }
@@ -259,7 +277,6 @@ object AppUpdater {
                     redirects++
                     continue
                 }
-                activeConn = conn
                 break
             }
 
@@ -279,6 +296,7 @@ object AppUpdater {
                     while (true) {
                         val read = inp.read(buf)
                         if (read <= 0) break
+                        require(downloaded + read <= 64L * 1024 * 1024) { "Gói cập nhật quá lớn." }
                         out.write(buf, 0, read)
                         downloaded += read
                         if (totalBytes > 0L) {

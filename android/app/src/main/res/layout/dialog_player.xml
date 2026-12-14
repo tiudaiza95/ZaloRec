@@ -1,285 +1,173 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:background="@color/bg_card">
-
+    android:layout_height="wrap_content">
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:padding="20dp">
-
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal">
-
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:orientation="vertical">
-
                 <TextView
                     android:id="@+id/tvPlayerCaller"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Người gọi"
                     android:textColor="@color/text_primary"
                     android:textSize="22sp"
                     android:textStyle="bold" />
-
                 <TextView
                     android:id="@+id/tvPlayerSubtitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="Cuộc gọi Zalo"
                     android:textColor="@color/text_muted"
-                    android:textSize="15sp" />
+                    android:textSize="16sp" />
             </LinearLayout>
-
             <ImageButton
                 android:id="@+id/btnPlayerStar"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Quan trọng"
+                android:contentDescription="@string/btn_player_star_description"
                 android:src="@drawable/ic_star_outline"
                 app:tint="@color/star_gold" />
         </LinearLayout>
-
-        <!-- Player Controls -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:background="@color/bg_page"
             android:orientation="vertical"
-            android:padding="16dp">
-
+            android:padding="10dp">
             <SeekBar
                 android:id="@+id/seekBarPlayer"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content" />
-
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:contentDescription="@string/seek_bar_player_description" />
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal">
-
                 <TextView
                     android:id="@+id/tvPosTime"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:fontFamily="monospace"
-                    android:text="00:00"
+                    android:text="@string/tv_pos_time"
                     android:textColor="@color/text_primary"
-                    android:textSize="15sp" />
-
+                    android:textSize="16sp"
+                    android:maxLines="1"
+                    app:autoSizeTextType="uniform"
+                    app:autoSizeMinTextSize="10sp"
+                    app:autoSizeMaxTextSize="16sp" />
                 <TextView
                     android:id="@+id/tvTotalTime"
-                    android:layout_width="wrap_content"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
-                    android:text="00:00"
+                    android:text="@string/tv_pos_time"
                     android:textColor="@color/text_primary"
-                    android:textSize="15sp" />
+                    android:textSize="16sp"
+                    android:layout_weight="1"
+                    android:maxLines="1"
+                    app:autoSizeTextType="uniform"
+                    app:autoSizeMinTextSize="10sp"
+                    app:autoSizeMaxTextSize="16sp"
+                    android:gravity="end" />
             </LinearLayout>
-
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnPlayPause"
+                style="@style/ZaloRec.BigButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:backgroundTint="@color/brand_blue"
+                android:text="@string/btn_play_pause"
+                android:textColor="@android:color/white"
+                app:icon="@drawable/ic_play"
+                app:iconGravity="textStart"
+                app:iconTint="@android:color/white"
+                android:layout_marginTop="12dp"
+                android:minHeight="60dp"
+                android:singleLine="false" />
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
                 android:gravity="center"
                 android:orientation="horizontal">
-
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnBack10"
                     style="@style/ZaloRec.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="52dp"
-                    android:text="-10s"
-                    app:icon="@drawable/ic_replay_10" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnPlayPause"
-                    style="@style/ZaloRec.BigButton"
-                    android:layout_width="136dp"
-                    android:layout_height="60dp"
-                    android:layout_marginHorizontal="12dp"
-                    android:backgroundTint="@color/brand_blue"
-                    android:text="NGHE"
-                    android:textColor="@android:color/white"
-                    app:icon="@drawable/ic_play"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:text="@string/btn_back10"
+                    app:icon="@drawable/ic_replay_10"
+                    android:layout_weight="1"
+                    android:paddingStart="2dp"
+                    android:paddingEnd="2dp"
                     app:iconGravity="textStart"
-                    app:iconTint="@android:color/white" />
-
+                    android:layout_marginEnd="4dp"
+                    android:contentDescription="@string/btn_back10_description"
+                    android:minHeight="56dp"
+                    android:singleLine="false" />
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnFwd10"
                     style="@style/ZaloRec.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="52dp"
-                    android:text="+10s"
-                    app:icon="@drawable/ic_forward_10" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:orientation="horizontal">
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnSpeed"
-                    style="@style/ZaloRec.OutlinedButton"
                     android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_marginEnd="8dp"
+                    android:layout_height="wrap_content"
+                    android:text="@string/btn_fwd10"
+                    app:icon="@drawable/ic_forward_10"
                     android:layout_weight="1"
-                    android:text="Tốc độ: 1.0x" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnMarkHere"
-                    style="@style/ZaloRec.OutlinedButton"
-                    android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_weight="1"
-                    android:text="Đánh dấu mốc"
-                    app:icon="@drawable/ic_flag" />
+                    android:paddingStart="2dp"
+                    android:paddingEnd="2dp"
+                    app:iconGravity="textStart"
+                    android:layout_marginStart="4dp"
+                    android:contentDescription="@string/btn_fwd10_description"
+                    android:minHeight="56dp"
+                    android:singleLine="false" />
             </LinearLayout>
         </LinearLayout>
-
-        <!-- Bookmarks -->
-        <TextView
-            android:id="@+id/tvBookmarksHeader"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:text="Các mốc đã đánh dấu"
-            android:textColor="@color/text_primary"
-            android:textSize="16sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
-
-        <com.google.android.material.chip.ChipGroup
-            android:id="@+id/chipGroupBookmarks"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:visibility="gone" />
-
-        <!-- AI Summary & Transcription -->
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnAnalyzeAi"
             style="@style/ZaloRec.BigButton"
+            android:id="@+id/btnShareAudio"
+            android:text="@string/btn_share_audio"
             android:layout_width="match_parent"
-            android:layout_height="56dp"
-            android:layout_marginTop="16dp"
-            android:backgroundTint="@color/brand_blue_soft"
-            android:text="Tóm tắt &amp; Chép lời bằng AI"
-            android:textColor="@color/brand_blue_dark" />
-
-        <ProgressBar
-            android:id="@+id/progressAi"
-            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="center"
             android:layout_marginTop="8dp"
-            android:visibility="gone" />
-
-        <TextView
-            android:id="@+id/tvAiOutput"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:background="@color/bg_page"
-            android:padding="14dp"
-            android:textColor="@color/text_primary"
-            android:textIsSelectable="true"
-            android:textSize="15sp"
-            android:visibility="gone" />
-
-        <!-- Note -->
-        <com.google.android.material.textfield.TextInputLayout
-            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:hint="Ghi chú riêng cho cuộc gọi này">
-
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/etPlayerNote"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:inputType="textMultiLine|textCapSentences"
-                android:minLines="2"
-                android:textSize="16sp" />
-        </com.google.android.material.textfield.TextInputLayout>
-
+            android:backgroundTint="@color/share_green"
+            app:icon="@drawable/ic_share"
+            app:iconGravity="textStart"
+            android:minHeight="56dp"
+            android:singleLine="false" />
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnSaveNote"
             style="@style/ZaloRec.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="6dp"
-            android:text="Lưu ghi chú" />
-
-        <!-- Bottom Action Buttons -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:orientation="horizontal">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnShareAudio"
-                style="@style/ZaloRec.BigButton"
-                android:layout_width="0dp"
-                android:layout_height="54dp"
-                android:layout_marginEnd="8dp"
-                android:layout_weight="1"
-                android:backgroundTint="@color/share_green"
-                android:text="Gửi ghi âm"
-                android:textColor="@android:color/white" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnShareMinutes"
-                style="@style/ZaloRec.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="54dp"
-                android:layout_weight="1"
-                android:text="Gửi biên bản" />
-        </LinearLayout>
-
-        <LinearLayout
+            android:id="@+id/btnRenameRec"
+            android:text="@string/btn_rename_rec"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:orientation="horizontal">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnRenameRec"
-                style="@style/ZaloRec.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="50dp"
-                android:layout_marginEnd="8dp"
-                android:layout_weight="1"
-                android:text="Đổi tên" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnDeleteRec"
-                style="@style/ZaloRec.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="50dp"
-                android:layout_weight="1"
-                android:text="Xóa bản ghi"
-                android:textColor="@color/status_rec_red" />
-        </LinearLayout>
-
+            android:minHeight="56dp"
+            android:singleLine="false" />
+        <com.google.android.material.button.MaterialButton
+            style="@style/ZaloRec.OutlinedButton"
+            android:id="@+id/btnDeleteRec"
+            android:text="@string/btn_delete_rec"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="@color/status_rec_red_dark"
+            android:minHeight="56dp"
+            android:singleLine="false" />
     </LinearLayout>
-</ScrollView>
+</androidx.core.widget.NestedScrollView>

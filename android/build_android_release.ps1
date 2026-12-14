@@ -1,4 +1,4 @@
-﻿# Automated Release Build & DPAPI Keystore Signer for ZaloRec Android
+# Automated Release Build & DPAPI Keystore Signer for ZaloRec Android
 # Mirrors TienLenCute's AndroidBuildPipeline.cs signing & OTA manifest workflow.
 $ErrorActionPreference = 'Stop'
 
@@ -61,17 +61,18 @@ if ([string]::IsNullOrWhiteSpace($versionName) -or $versionCode -le 0) {
 # 3. Run Android JVM unit tests and build Release APK
 Push-Location $scriptDir
 try {
+    $env:ORG_GRADLE_PROJECT_zalorecStorePass = $password
+    $env:ORG_GRADLE_PROJECT_zalorecKeyPass = $password
     & "$env:JAVA_HOME\bin\java.exe" -Xmx2048m `
         -classpath $gradleLauncher `
         org.gradle.launcher.GradleMain `
         :app:testDebugUnitTest :app:assembleRelease `
         "-PzalorecStoreFile=$keystorePath" `
-        "-PzalorecStorePass=$password" `
         '-PzalorecKeyAlias=zalorec' `
-        "-PzalorecKeyPass=$password" `
         --no-daemon --console=plain
     if ($LASTEXITCODE -ne 0) { throw "Gradle build failed with exit code $LASTEXITCODE" }
 } finally {
+    Remove-Item Env:\ORG_GRADLE_PROJECT_zalorecStorePass, Env:\ORG_GRADLE_PROJECT_zalorecKeyPass -ErrorAction SilentlyContinue
     Pop-Location
 }
 
@@ -102,15 +103,29 @@ Remove-Item Env:\ZALOREC_SIGN_PASS -ErrorAction SilentlyContinue
 Remove-Item $alignedTemp -Force -ErrorAction SilentlyContinue
 if ($LASTEXITCODE -ne 0) { throw "apksigner sign failed with exit code $LASTEXITCODE" }
 
-Copy-Item $versionedApk $stableApk -Force
-
 Write-Output '=== ZIPALIGN VERIFY ==='
 & $zipalign -c -p 4 $versionedApk
 if ($LASTEXITCODE -ne 0) { throw "zipalign verify failed with exit code $LASTEXITCODE" }
 
 Write-Output '=== APKSIGNER VERIFY ==='
-& $apksigner verify --verbose --print-certs $versionedApk
+$verified = & $apksigner verify --verbose --print-certs $versionedApk
+$verified
 if ($LASTEXITCODE -ne 0) { throw "apksigner verify failed with exit code $LASTEXITCODE" }
+
+if (-not ($verified -match 'Verified using v2 scheme .*: true') -or
+    -not ($verified -match 'Verified using v3 scheme .*: true')) {
+    throw "The APK must have valid v2 and v3 signatures."
+}
+if (Test-Path -LiteralPath $stableApk) {
+    $old = & $apksigner verify --print-certs $stableApk
+    $digest = '^Signer #1 certificate SHA-256 digest: '
+    $oldDigest = $old -match $digest
+    $newDigest = $verified -match $digest
+    if ($LASTEXITCODE -ne 0 -or !$oldDigest -or !$newDigest -or "$oldDigest" -ne "$newDigest") {
+        throw "Release certificate mismatch. Keeping the previous stable APK."
+    }
+}
+Copy-Item -LiteralPath $versionedApk -Destination $stableApk -Force
 
 # 5. Update android/version.json for OTA checks
 $sha256 = (Get-FileHash $versionedApk -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -119,10 +134,10 @@ $versionObj = [ordered]@{
     version_code = $versionCode
     apk_url      = "https://github.com/tiudaiza95/ZaloRec/releases/download/android-v$versionName/ZaloRec-Android-$versionName.apk"
     apk_sha256   = $sha256
-    notes        = "v$($versionName): Sửa lỗi chống crash Android 14-16 khi chạy nền, chặn tự ghi lại sau khi bấm Dừng thủ công, bảo toàn đoạn ghi trước khi khôi phục luồng im lặng, huy hiệu nổi không chặn cảm ứng, cảnh báo Bluetooth và gia cố Keystore/OTA."
+    notes        = "ZaloRec v$versionName Lite. Sửa tự dừng khi về chat, phân biệt đổ chuông và bắt máy, thu gọn màn hình chính và thêm nhật ký kỹ thuật trong Cài đặt."
     force_update = $false
 }
-$jsonOut = $versionObj | ConvertTo-Json -Depth 4
+$jsonOut = ($versionObj | ConvertTo-Json -Depth 4).Replace("`r`n", "`n")
 [System.IO.File]::WriteAllText((Join-Path $scriptDir 'version.json'), "$jsonOut`n", [System.Text.UTF8Encoding]::new($false))
 
 $info = Get-Item $versionedApk

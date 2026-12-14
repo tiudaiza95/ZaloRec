@@ -24,7 +24,7 @@ object CallTitleParser {
     private val LEADING_ZALO_REGEX = Regex("^Zalo\\s*[-–—|]\\s*", RegexOption.IGNORE_CASE)
 
     private const val CALL_LABEL_PATTERN =
-        "(?:cuộc gọi(?: video nhóm| đến| đi| video| thoại| nhóm)?" +
+        "(?:cuộc gọi(?: video nhóm| thoại đến| video đến| đến| đi| video| thoại| nhóm)?" +
             "|đang gọi(?: video| thoại)?|gọi video nhóm|gọi video|gọi thoại|gọi nhóm" +
             "|zalo video|zalo meeting|chia sẻ màn hình|đang chia sẻ màn hình" +
             "|incoming call|outgoing call|group video call|video call|voice call|group call" +
@@ -74,8 +74,11 @@ object CallTitleParser {
     )
 
     private val ENDED_PATTERNS = listOf(
-        "cuoc goi ket thuc", "da ket thuc", "ket thuc cuoc goi",
-        "call ended", "call finished", "khong tra loi", "khong bat may", "may ban"
+        "cuoc goi ket thuc", "da ket thuc", "cuoc goi da ket thuc",
+        "call ended", "call finished", "khong tra loi", "khong bat may", "may ban",
+        "khong nghe may", "cuoc goi nho", "cuoc goi bi huy", "da huy", "da tu choi", "huy cuoc goi thanh cong", "khong lien lac duoc",
+        "may dang ban", "dang ban", "missed call", "call cancelled", "call canceled", "call declined",
+        "no answer", "busy", "did not answer"
     )
 
     private val NON_CALL_UI_PATTERNS = listOf(
@@ -86,13 +89,23 @@ object CallTitleParser {
         "nhom chat", "group chat", "tim kiem"
     )
 
-    private val RINGING_ONLY_LABELS = listOf(
-        "cuoc goi den", "incoming call", "dang do chuong", "ringing", "vuot de tra loi",
-        "cham de tra loi", "dang goi...", "dang ket noi", "cho phan hoi", "connecting"
+    private val HISTORY_BUBBLE = Regex(
+        """(?:cuoc goi (?:di|den|thoai|video|nho)|(?:incoming|outgoing|missed) call)\s+\(?\d{1,2}:\d{2}(?::\d{2})?\)?"""
     )
+    private val CHAT_LABELS = setOf(
+        "tin nhan", "nhap tin nhan", "nhan tin", "hoi thoai", "danh sach hoi thoai", "tro chuyen",
+        "messages", "message", "type a message", "chats", "conversations", "danh ba", "contacts",
+        "lich su cuoc goi", "call history"
+    )
+    private val INCOMING = setOf("cuoc goi den", "cuoc goi thoai den", "cuoc goi video den",
+        "incoming call", "incoming voice call", "incoming video call")
+    private val ANSWER = setOf("tra loi", "nghe may", "chap nhan", "tu choi", "answer", "accept",
+        "reject", "decline", "vuot de tra loi", "cham de tra loi", "swipe to answer")
+    private val WAITING = setOf("dang goi", "dang goi video", "dang goi thoai", "dang do chuong",
+        "ringing", "calling", "dang ket noi", "cho phan hoi", "connecting", "dialing", "dialling")
 
     private val CONTROL_BUTTON_LABELS = setOf(
-        "ket thuc", "tat may", "end call", "hang up", "gac may",
+        "ket thuc", "ket thuc cuoc goi", "tat may", "end call", "hang up", "gac may",
         "loa ngoai", "loa", "speaker", "loa trong",
         "tat tieng", "bat tieng", "tat mic", "bat mic", "mic", "mute", "unmute", "micro",
         "camera", "bat camera", "tat camera", "lat camera", "doi camera", "switch camera",
@@ -102,16 +115,24 @@ object CallTitleParser {
         "chia se man hinh", "dung chia se", "bluetooth", "tai nghe", "gui tin nhan"
     )
 
-    private val ACTIVE_CALL_CONTROL_KEYWORDS = listOf(
-        "ket thuc", "tat may", "end call", "gac may", "hang up",
-        "loa ngoai", "speaker",
-        "tat tieng", "bat tieng", "tat mic", "bat mic", "mute", "unmute",
-        "lat camera", "doi camera", "tat camera", "bat camera"
+    // Count distinct functions, not aliases of the same control.
+    private val CONTROLS = listOf(
+        setOf("ket thuc", "ket thuc cuoc goi", "tat may", "end call", "gac may", "hang up"),
+        setOf("loa ngoai", "loa", "loa trong", "speaker", "speakerphone"),
+        setOf("tat tieng", "bat tieng", "tat mic", "bat mic", "mute", "unmute", "mic"),
+        setOf("lat camera", "doi camera", "tat camera", "bat camera", "switch camera", "camera")
     )
 
     private val CALL_ACTIVITY_CLASS_HINTS = listOf(
         "call", "voip", "zavi", "rtc", "meeting", "videocall", "audiocall", "incall"
     )
+
+    fun isZaloPackage(name: String): Boolean =
+        name == "com.zing.zalo" || name == "vn.com.vng.zavi"
+
+    private val phrasePatterns = (CALL_PATTERNS + VIDEO_PATTERNS + GROUP_PATTERNS + ENDED_PATTERNS +
+        NON_CALL_UI_PATTERNS)
+        .distinct().associateWith { Regex("(?<!\\w)" + Regex.escape(it) + "(?!\\w)") }
 
     fun plain(text: String?): String {
         if (text.isNullOrBlank()) return ""
@@ -121,16 +142,7 @@ object CallTitleParser {
     }
 
     private fun hasWordPhrase(plainText: String, phrase: String): Boolean {
-        val pattern = Regex("(?<!\\w)${Regex.escape(phrase)}(?!\\w)")
-        return pattern.containsMatchIn(plainText)
-    }
-
-    fun looksLikeCallTitle(title: String?): Boolean {
-        val s = plain(title)
-        if (s.isEmpty()) return false
-        if (NON_CALL_UI_PATTERNS.any { hasWordPhrase(s, it) }) return false
-        if (ENDED_PATTERNS.any { hasWordPhrase(s, it) }) return false
-        return CALL_PATTERNS.any { hasWordPhrase(s, it) }
+        return phrasePatterns.getValue(phrase).containsMatchIn(plainText)
     }
 
     fun callerFromTitle(title: String?, isCallWindow: Boolean = false): String {
@@ -190,10 +202,11 @@ object CallTitleParser {
         packageName: String,
         className: String,
         visibleTexts: List<String>,
-        isInCommunicationMode: Boolean
+        isInCommunicationMode: Boolean,
+        hasEditText: Boolean = false
     ): CallDetectionResult {
         val pkg = packageName.lowercase(Locale.ROOT)
-        if (!pkg.contains("zalo") && !pkg.contains("zavi")) {
+        if (!isZaloPackage(pkg)) {
             return CallDetectionResult(false, false, false, CallType.VOICE, "", "not_zalo")
         }
 
@@ -202,75 +215,42 @@ object CallTitleParser {
             .filter { it.isNotEmpty() }
             .distinct()
 
-        val plainTexts = cleanedTexts.map { plain(it) }
-        val combinedPlain = plainTexts.joinToString(" | ")
-        val clsLower = className.lowercase(Locale.ROOT)
-        val isCallActivityClass = CALL_ACTIVITY_CLASS_HINTS.any { clsLower.contains(it) }
+        val labels = cleanedTexts.map { plain(it).trimEnd('.', '…', ' ', ':') }
+        val cls = className.lowercase(Locale.ROOT)
+        val chat = hasEditText || cls.endsWith("edittext") || cls.contains("chatactivity") ||
+            cls.contains("conversationlist") || cls.contains("callhistory") ||
+            labels.any { it in CHAT_LABELS || it.startsWith("nhap tin nhan ") }
+        if (chat) return CallDetectionResult(false, true, false, CallType.VOICE, "", "chat", chatScreen = true)
 
-        val callType = classifyCallType(cleanedTexts, className)
-        val hasEnded = ENDED_PATTERNS.any { hasWordPhrase(combinedPlain, it) }
-        if (hasEnded) {
-            return CallDetectionResult(
-                isActiveCall = false,
-                isEndedSignal = true,
-                isRingingOnly = false,
-                callType = callType,
-                callerName = extractBestCaller(cleanedTexts),
-                reason = "ended_label"
-            )
+        if (labels.any { HISTORY_BUBBLE.matches(it) }) {
+            return CallDetectionResult(false, true, false, CallType.VOICE, "", "history", chatScreen = true)
         }
-
-        val distinctControls = ACTIVE_CALL_CONTROL_KEYWORDS.count { kw ->
-            plainTexts.any { txt -> hasWordPhrase(txt, kw) }
+        val type = classifyCallType(cleanedTexts, className)
+        val text = labels.joinToString(" | ")
+        if (ENDED_PATTERNS.any { hasWordPhrase(text, it) }) {
+            return CallDetectionResult(false, true, false, type, "", "ended_label")
         }
-        val hasAnswerOrDecline = listOf("tra loi", "nghe may", "tu choi", "answer", "decline").any { kw ->
-            plainTexts.any { hasWordPhrase(it, kw) }
+        val callWindow = CALL_ACTIVITY_CLASS_HINTS.any { cls.contains(it) }
+        val controls = CONTROLS.count { group -> labels.any { it in group } }
+        val hasAnswer = labels.any { it in ANSWER }
+        val incoming = hasAnswer || labels.any { value ->
+            value in INCOMING || INCOMING.any { value.startsWith("$it tu ") || value.startsWith("$it from ") }
         }
-        val hasTimer = cleanedTexts.any { PURE_TIMER_REGEX.matches(it) }
-        val hasCallLabel = plainTexts.any { p -> CALL_PATTERNS.any { hasWordPhrase(p, it) } }
-        val isNonCallScreen = plainTexts.any { p -> NON_CALL_UI_PATTERNS.any { hasWordPhrase(p, it) } }
-
-        if (isNonCallScreen && !isCallActivityClass && distinctControls < 2) {
-            return CallDetectionResult(false, false, false, CallType.VOICE, "", "non_call_ui")
+        val timer = cleanedTexts.any { PURE_TIMER_REGEX.matches(it) && it.any { c -> c in '1'..'9' } }
+        val firstSeconds = cleanedTexts.any { it.startsWith("00:") && PURE_TIMER_REGEX.matches(it) && it != "00:00" }
+        val waiting = labels.any { it in WAITING || it.startsWith("dang goi ") || it.startsWith("calling ") }
+        val outgoing = labels.any { it == "cuoc goi di" || it == "outgoing call" }
+        val connectedIncoming = incoming && (timer || labels.any { it in CONTROLS[1] || it in CONTROLS[2] })
+        if (hasAnswer || (waiting && !firstSeconds) || (outgoing && !timer) || (incoming && !connectedIncoming)) {
+            return CallDetectionResult(false, false, true, type, extractBestCaller(cleanedTexts),
+                "ringing", incoming = incoming)
         }
-
-        // Ringing / connecting state before call is actually answered (skip ringtone audio!)
-        val isRingingSignal = plainTexts.any { p ->
-            RINGING_ONLY_LABELS.any { hasWordPhrase(p, it) } || p == "dang goi" || p == "calling"
-        }
-        if ((hasAnswerOrDecline || isRingingSignal) && !hasTimer) {
-            return CallDetectionResult(
-                isActiveCall = false,
-                isEndedSignal = false,
-                isRingingOnly = true,
-                callType = callType,
-                callerName = extractBestCaller(cleanedTexts),
-                reason = "ringing_not_answered"
-            )
-        }
-
-        val activeReasons = mutableListOf<String>()
-        if (distinctControls >= 2) activeReasons += "controls($distinctControls)"
-        if (isCallActivityClass && (distinctControls >= 1 || hasTimer || hasCallLabel || isInCommunicationMode)) {
-            activeReasons += "call_activity"
-        }
-        if (hasTimer && (distinctControls >= 1 || hasCallLabel || isInCommunicationMode)) {
-            activeReasons += "call_timer"
-        }
-        if (hasCallLabel && isInCommunicationMode) {
-            activeReasons += "call_label+comm_mode"
-        }
-
-        val isActive = activeReasons.isNotEmpty()
-        val caller = if (isActive) extractBestCaller(cleanedTexts) else ""
-        return CallDetectionResult(
-            isActiveCall = isActive,
-            isEndedSignal = false,
-            isRingingOnly = false,
-            callType = callType,
-            callerName = caller,
-            reason = if (isActive) activeReasons.joinToString("+") else "no_call_evidence"
-        )
+        val active = connectedIncoming || controls >= 2 ||
+            (timer && (controls > 0 || callWindow || outgoing)) ||
+            (callWindow && isInCommunicationMode && labels.any { it in CONTROLS[0] } &&
+                CALL_PATTERNS.any { hasWordPhrase(text, it) })
+        return CallDetectionResult(active, false, false, type, if (active) extractBestCaller(cleanedTexts) else "",
+            if (active) "connected" else "no_call_evidence", incoming = incoming, hasTimer = if (active) timer else firstSeconds)
     }
 
     fun extractBestCaller(visibleTexts: List<String>): String {
@@ -291,7 +271,7 @@ object CallTitleParser {
             if (trimmed.endsWith("%")) return@mapNotNull null
             val p = plain(trimmed)
             if (p.isEmpty()) return@mapNotNull null
-            if (p in TRANSIENT_TITLES_PLAIN || p in CONTROL_BUTTON_LABELS) return@mapNotNull null
+            if (p in TRANSIENT_TITLES_PLAIN || p in CONTROL_BUTTON_LABELS || p in INCOMING || p in ANSWER || p in WAITING || CONTROLS.any { p in it }) return@mapNotNull null
             if (NON_CALL_UI_PATTERNS.any { hasWordPhrase(p, it) }) return@mapNotNull null
             if (ENDED_PATTERNS.any { hasWordPhrase(p, it) }) return@mapNotNull null
             if (CALL_PATTERNS.any { p == it }) return@mapNotNull null
@@ -313,11 +293,23 @@ object CallTitleParser {
                 }
             }
         }
-        return MULTISPACE_REGEX.replace(noFormat, " ")
+        val cleaned = MULTISPACE_REGEX.replace(noFormat, " ")
             .trim(' ', '.')
-            .take(80)
-            .trimEnd(' ', '.')
-            .ifEmpty { "Zalo" }
+        // Reserve room for the date, collision suffix and sidecar on 255-byte filesystems.
+        var end = 0
+        var bytes = 0
+        while (end < cleaned.length && end < 80) {
+            val cp = cleaned.codePointAt(end)
+            bytes += when {
+                cp < 128 -> 1
+                cp < 2048 -> 2
+                cp < 65536 -> 3
+                else -> 4
+            }
+            if (bytes > 180) break
+            end += Character.charCount(cp)
+        }
+        return cleaned.substring(0, end).trimEnd(' ', '.').ifEmpty { "Zalo" }
     }
 
     fun buildRecordingStem(caller: String?, epochMs: Long): String {
@@ -352,7 +344,6 @@ object CallTitleParser {
         val p = plain(c)
         if (p == "zalo" || p == "nguoi goi" || p == "cuoc goi" || p in TRANSIENT_TITLES_PLAIN) return false
         val curPlain = plain(current)
-        if (current.isBlank() || curPlain == "zalo" || curPlain.startsWith("cuoc goi")) return true
-        return c.length > current.length && curPlain == "zalo"
+        return current.isBlank() || curPlain == "zalo" || curPlain.startsWith("cuoc goi")
     }
 }

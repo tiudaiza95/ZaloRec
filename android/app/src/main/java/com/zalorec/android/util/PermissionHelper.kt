@@ -51,7 +51,9 @@ object PermissionHelper {
         val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        runCatching { context.startActivity(intent) }.onFailure {
+            android.widget.Toast.makeText(context, "Hãy mở Cài đặt và chọn ZaloRec.", android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     fun openAppDetailsSettings(context: Context) {
@@ -59,7 +61,9 @@ object PermissionHelper {
             data = Uri.fromParts("package", context.packageName, null)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        runCatching { context.startActivity(intent) }.onFailure {
+            android.widget.Toast.makeText(context, "Hãy mở Cài đặt và chọn ZaloRec.", android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     fun openBatterySettings(context: Context) {

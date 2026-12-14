@@ -24,6 +24,7 @@ object UpdateDialogHelper {
         release: AppReleaseInfo,
         resolvedApkUrl: String
     ) {
+        if (activity.isFinishing || activity.isDestroyed) return
         val binding = DialogUpdateBinding.inflate(LayoutInflater.from(activity))
         binding.tvUpdateTitle.text = "Đã có phiên bản mới v${release.version}"
         binding.tvUpdateNotes.text = release.notes.ifBlank {
@@ -36,19 +37,13 @@ object UpdateDialogHelper {
             .setCancelable(!release.forceUpdate)
             .create()
 
-        var verifiedFile: File? = null
+        var download: kotlinx.coroutines.Job? = null
 
         binding.btnUpdateLater.setOnClickListener {
             dialog.dismiss()
         }
 
         binding.btnUpdateAction.setOnClickListener {
-            val existing = verifiedFile
-            if (existing != null && AppUpdater.isValidSha256(existing, release.apkSha256)) {
-                launchInstall(activity, binding, existing)
-                return@setOnClickListener
-            }
-
             binding.btnUpdateAction.isEnabled = false
             binding.btnUpdateAction.text = "ĐANG TẢI..."
             binding.progressUpdate.visibility = View.VISIBLE
@@ -56,14 +51,16 @@ object UpdateDialogHelper {
             binding.tvUpdateStatus.visibility = View.VISIBLE
             binding.tvUpdateStatus.text = "Đang tải bản cập nhật v${release.version}..."
 
-            lifecycleOwner.lifecycleScope.launch {
+            download = lifecycleOwner.lifecycleScope.launch {
                 val res = withContext(Dispatchers.IO) {
+                    val job = coroutineContext[kotlinx.coroutines.Job]
                     AppUpdater.downloadVerifiedApk(
                         context = activity.applicationContext,
                         manifestUrl = manifestUrl,
                         apkUrl = resolvedApkUrl,
                         expectedSha256 = release.apkSha256
                     ) { pct ->
+                        if (job?.isActive == false) throw kotlinx.coroutines.CancellationException()
                         activity.runOnUiThread {
                             if (dialog.isShowing) {
                                 binding.progressUpdate.progress = pct
@@ -74,7 +71,6 @@ object UpdateDialogHelper {
                 }
                 if (!dialog.isShowing) return@launch
                 res.onSuccess { file ->
-                    verifiedFile = file
                     binding.btnUpdateAction.isEnabled = true
                     binding.btnUpdateAction.text = "CÀI ĐẶT NGAY"
                     launchInstall(activity, binding, file)
@@ -86,7 +82,7 @@ object UpdateDialogHelper {
             }
         }
 
-        dialog.show()
+        dialog.showUntilDestroyed(lifecycleOwner) { download?.cancel() }
     }
 
     private fun launchInstall(activity: Activity, binding: DialogUpdateBinding, apkFile: File) {

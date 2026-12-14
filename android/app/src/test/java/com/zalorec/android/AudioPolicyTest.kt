@@ -2,16 +2,20 @@ package com.zalorec.android
 
 import android.media.AudioDeviceInfo
 import android.os.Build
-import com.zalorec.android.ai.GeminiAiClient
 import com.zalorec.android.audio.AudioCaptureEngine
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.net.ConnectException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 
-class AudioAndAiPolicyTest {
+class AudioPolicyTest {
+
+    @Test
+    fun doesNotForceSpeakerOverHearingAidsOrUsbAudio() {
+        assertTrue(AudioCaptureEngine.isBluetoothDeviceType(AudioDeviceInfo.TYPE_HEARING_AID, 28))
+        assertTrue(AudioCaptureEngine.isHeadsetOrBluetoothDeviceType(AudioDeviceInfo.TYPE_BLE_SPEAKER, 31))
+        assertTrue(AudioCaptureEngine.isHeadsetOrBluetoothDeviceType(AudioDeviceInfo.TYPE_USB_DEVICE, 24))
+        assertFalse(AudioCaptureEngine.isBluetoothDeviceType(AudioDeviceInfo.TYPE_HEARING_AID, 27))
+    }
 
     @Test
     fun headsetAndBluetoothDetectionCoversAllRelevantDeviceTypes() {
@@ -29,16 +33,5 @@ class AudioAndAiPolicyTest {
         assertTrue(AudioCaptureEngine.isBluetoothDeviceType(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, Build.VERSION_CODES.N))
         assertTrue(AudioCaptureEngine.isBluetoothDeviceType(AudioDeviceInfo.TYPE_BLE_HEADSET, Build.VERSION_CODES.S))
         assertFalse(AudioCaptureEngine.isBluetoothDeviceType(AudioDeviceInfo.TYPE_WIRED_HEADSET, Build.VERSION_CODES.UPSIDE_DOWN_CAKE))
-    }
-
-    @Test
-    fun geminiClientMapsNetworkAndTimeoutErrorsToFriendlyVietnamese() {
-        val timeoutMsg = GeminiAiClient.friendlyErrorMessage(SocketTimeoutException("Read timed out"))
-        val dnsMsg = GeminiAiClient.friendlyErrorMessage(UnknownHostException("generativelanguage.googleapis.com"))
-        val connMsg = GeminiAiClient.friendlyErrorMessage(ConnectException("Failed to connect"))
-
-        assertTrue(timeoutMsg.contains("Quá thời gian"))
-        assertTrue(dnsMsg.contains("Không kết nối được"))
-        assertTrue(connMsg.contains("Không kết nối được"))
     }
 }

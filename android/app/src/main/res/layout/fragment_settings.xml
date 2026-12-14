@@ -1,16 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:fillViewport="true">
-
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:padding="16dp">
-
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -18,74 +15,59 @@
             app:cardCornerRadius="18dp"
             app:strokeColor="@color/border_card"
             app:strokeWidth="1dp">
-
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:padding="16dp">
-
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Cài đặt ghi âm dễ dùng"
+                    android:text="@string/tab_record"
                     android:textColor="@color/text_primary"
                     android:textSize="19sp"
                     android:textStyle="bold" />
-
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/swAutoRecord"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:text="Trực tự động ghi cuộc gọi Zalo\nTự ghi khi có cuộc gọi thoại hoặc video Zalo"
-                    android:textSize="16sp" />
-
+                    android:text="@string/switch_home_auto"
+                    android:textSize="16sp"
+                    android:minHeight="56dp"
+                    android:saveEnabled="false"
+                    android:singleLine="false" />
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/swAutoSpeaker"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:text="Tự bật loa ngoài khi ghi\nKhuyên bật để nghe rõ tiếng cả 2 bên không cần root"
-                    android:textSize="16sp" />
-
+                    android:text="@string/switch_home_speaker"
+                    android:textSize="16sp"
+                    android:minHeight="56dp"
+                    android:saveEnabled="false"
+                    android:singleLine="false" />
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/swIgnoreShort"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:text="Bỏ qua cuộc gọi nhỡ (&lt; 5 giây)\nTránh lưu file rác khi đầu dây bên kia không bắt máy"
-                    android:textSize="16sp" />
-
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/swVibrate"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:text="Rung nhẹ khi bắt đầu và dừng ghi"
-                    android:textSize="16sp" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnAudioSource"
-                    style="@style/ZaloRec.OutlinedButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
-                    android:text="Nguồn thu âm: Tự động tối ưu"
-                    android:textColor="@color/text_primary" />
-
+                    android:text="@string/sw_ignore_short"
+                    android:textSize="16sp"
+                    android:minHeight="56dp"
+                    android:saveEnabled="false"
+                    android:singleLine="false" />
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnRetention"
                     style="@style/ZaloRec.OutlinedButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="Tự dọn bản ghi cũ: Giữ mãi mãi"
-                    android:textColor="@color/text_primary" />
+                    android:textColor="@color/text_primary"
+                    android:minHeight="56dp"
+                    android:singleLine="false" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
-
-        <!-- OTA Update Card (TienLenCute style) -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -94,30 +76,25 @@
             app:cardCornerRadius="18dp"
             app:strokeColor="@color/border_card"
             app:strokeWidth="1dp">
-
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:padding="16dp">
-
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Cập nhật phần mềm tự động (OTA)"
+                    android:text="@string/settings_update_title"
                     android:textColor="@color/text_primary"
                     android:textSize="18sp"
                     android:textStyle="bold" />
-
                 <TextView
                     android:id="@+id/tvCurrentVersionInfo"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="Phiên bản hiện tại: v1.1.0"
                     android:textColor="@color/text_secondary"
-                    android:textSize="15sp" />
-
+                    android:textSize="16sp" />
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnCheckUpdate"
                     style="@style/ZaloRec.BigButton"
@@ -125,19 +102,19 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
                     android:backgroundTint="@color/share_green"
-                    android:text="Kiểm tra bản cập nhật mới"
-                    android:textColor="@android:color/white" />
-
+                    android:text="@string/btn_check_update"
+                    android:textColor="@android:color/white"
+                    android:minHeight="56dp"
+                    android:singleLine="false" />
                 <TextView
                     android:id="@+id/tvUpdateCheckStatus"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:textColor="@color/text_muted"
-                    android:textSize="14sp" />
+                    android:textSize="16sp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
-
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -146,132 +123,65 @@
             app:cardCornerRadius="18dp"
             app:strokeColor="@color/border_card"
             app:strokeWidth="1dp">
-
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:padding="16dp">
-
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Quyền hệ thống &amp; Hướng dẫn"
+                    android:text="@string/settings_permissions_title"
                     android:textColor="@color/text_primary"
                     android:textSize="18sp"
                     android:textStyle="bold" />
-
                 <TextView
                     android:id="@+id/tvPermissionSummary"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="Kiểm tra trạng thái quyền..."
                     android:textColor="@color/text_secondary"
-                    android:textSize="15sp" />
-
+                    android:textSize="16sp" />
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnShowSetupGuide"
                     style="@style/ZaloRec.OutlinedButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:text="Mở hướng dẫn sử dụng nhanh" />
+                    android:text="@string/btn_show_setup_guide"
+                    android:minHeight="56dp"
+                    android:singleLine="false" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
-
-        <com.google.android.material.card.MaterialCardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            app:cardBackgroundColor="@color/bg_card"
-            app:cardCornerRadius="18dp"
-            app:strokeColor="@color/border_card"
-            app:strokeWidth="1dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="16dp">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Trợ lý AI Gemini (Tùy chọn)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="18sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="Dùng để tóm tắt và chép lời cuộc gọi. Khóa được mã hóa an toàn ngay trên máy."
-                    android:textColor="@color/text_muted"
-                    android:textSize="14sp" />
-
-                <com.google.android.material.textfield.TextInputLayout
-                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    app:endIconMode="password_toggle">
-
-                    <com.google.android.material.textfield.TextInputEditText
-                        android:id="@+id/etGeminiKey"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:hint="Nhập Gemini API Key (AIza...)"
-                        android:inputType="textPassword"
-                        android:textSize="16sp" />
-                </com.google.android.material.textfield.TextInputLayout>
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:orientation="horizontal">
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnTestKey"
-                        style="@style/ZaloRec.OutlinedButton"
-                        android:layout_width="0dp"
-                        android:layout_height="48dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_weight="1"
-                        android:text="Kiểm tra" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnSaveKey"
-                        style="@style/ZaloRec.BigButton"
-                        android:layout_width="0dp"
-                        android:layout_height="48dp"
-                        android:layout_weight="1"
-                        android:backgroundTint="@color/brand_blue"
-                        android:text="Lưu khóa"
-                        android:textColor="@android:color/white" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/tvKeyStatus"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="14sp" />
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-
         <TextView
-            android:id="@+id/tvAppFooter"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:gravity="center"
-            android:paddingBottom="16dp"
-            android:text="ZaloRec Android • Lưu trữ hoàn toàn riêng tư trên máy"
-            android:textColor="@color/text_muted"
-            android:textSize="13sp" />
+            android:layout_marginTop="20dp"
+            android:text="Kiểm tra lỗi (Nhật ký kỹ thuật)"
+            android:textColor="@color/text_primary"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Lưu tối đa 100 dòng trên máy. Không lưu tên người gọi hay tin nhắn."
+            android:textColor="@color/text_secondary"
+            android:textSize="15sp" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnViewLog"
+            style="@style/ZaloRec.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:singleLine="false"
+            android:text="Xem / Sao chép nhật ký" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnClearLog"
+            style="@style/ZaloRec.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/status_rec_red_dark"
+            android:text="Xóa nhật ký" />
     </LinearLayout>
 </ScrollView>

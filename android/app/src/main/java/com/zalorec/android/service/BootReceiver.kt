@@ -16,14 +16,20 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
         if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
-            CallRecordingService.ensureNotificationChannels(context)
-            val retention = AppSettings(context).retentionDays
-            if (retention > 0) {
-                runCatching {
-                    RecordingRepository.defaultFor(context).cleanupExpired(retention)
+            val pending = goAsync()
+            val app = context.applicationContext
+            Thread {
+                try {
+                    runCatching { CallRecordingService.ensureNotificationChannels(app) }
+                    runCatching {
+                        val days = AppSettings(app).retentionDays
+                        if (days > 0) RecordingRepository.defaultFor(app).cleanupExpired(days)
+                    }
+                    runCatching { AppUpdater.cleanupStaleUpdates(app) }
+                } finally {
+                    pending.finish()
                 }
-            }
-            runCatching { AppUpdater.cleanupStaleUpdates(context) }
+            }.start()
         }
     }
 }
