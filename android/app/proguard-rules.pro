@@ -2,6 +2,7 @@
 -keep,allowoptimization class com.zalorec.android.ui.MainActivity { public <init>(); }
 -keep,allowoptimization class com.zalorec.android.service.CallRecordingService { public <init>(); }
 -keep,allowoptimization class com.zalorec.android.service.ZaloCallAccessibilityService { public <init>(); }
+-keep,allowoptimization class com.zalorec.android.service.ZaloRecTileService { public <init>(); }
 -keep,allowoptimization class com.zalorec.android.service.BootReceiver { public <init>(); }
 -keep,allowoptimization class com.zalorec.android.service.RecordingActionReceiver { public <init>(); }
 -keep,allowoptimization class androidx.core.content.FileProvider { public <init>(); }

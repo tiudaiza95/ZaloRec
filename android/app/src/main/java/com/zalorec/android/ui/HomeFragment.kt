@@ -59,6 +59,7 @@ class HomeFragment : Fragment() {
             if (suppressSwitchEvents) return@setOnCheckedChangeListener
             settings.autoRecordZalo = isChecked
             if (isChecked) {
+                settings.bankSafePaused = false
                 if (!PermissionHelper.hasMicPermission(ctx)) {
                     (activity as? MainActivity)?.requestCorePermissions()
                 } else {
@@ -80,7 +81,18 @@ class HomeFragment : Fragment() {
             (activity as? MainActivity)?.requestCorePermissions()
         }
         binding.btnFixAccessibility.setOnClickListener {
-            PermissionHelper.openAccessibilitySettings(ctx)
+            if (settings.bankSafePaused) {
+                PermissionHelper.resumeFromBanking(ctx)
+                Toast.makeText(ctx, "Chọn ZaloRec rồi gạt Bật để ghi âm lại", Toast.LENGTH_LONG).show()
+            } else {
+                PermissionHelper.openAccessibilitySettings(ctx)
+            }
+        }
+        binding.btnBankPause.setOnClickListener {
+            PermissionHelper.pauseForBanking(ctx)
+            Toast.makeText(ctx, "Đã tắt ZaloRec — An toàn mở Ngân hàng & VNeID", Toast.LENGTH_LONG).show()
+            refreshAll()
+            view.postDelayed({ refreshAll() }, 350L)
         }
         binding.btnFixBattery.setOnClickListener {
             PermissionHelper.openBatterySettings(ctx)
@@ -145,21 +157,36 @@ class HomeFragment : Fragment() {
         val hasNotif = PermissionHelper.hasNotificationPermission(ctx)
         val connected = ZaloCallAccessibilityService.isServiceConnected
         val hasAcc = PermissionHelper.isAccessibilityEnabled(ctx)
-        val restricted = !hasAcc && Build.VERSION.SDK_INT >= 33
+        val bankPaused = settings.bankSafePaused && !connected
+        val restricted = !bankPaused && !hasAcc && Build.VERSION.SDK_INT >= 33
         val ready = hasMic && hasNotif && connected
         val paused = !settings.autoRecordZalo && ready
         val bg = when {
-            paused -> R.color.brand_blue_soft
+            bankPaused || paused -> R.color.brand_blue_soft
             ready -> R.color.status_ready_bg
             else -> R.color.status_warn_bg
         }
         val fg = when {
-            paused -> R.color.brand_blue_dark
+            bankPaused || paused -> R.color.brand_blue_dark
             ready -> R.color.status_ready_fg
             else -> R.color.status_warn_fg
         }
         binding.cardStatus.setCardBackgroundColor(ContextCompat.getColor(ctx, bg))
         binding.tvStatusTitle.setTextColor(ContextCompat.getColor(ctx, fg))
+        if (bankPaused) {
+            binding.tvStatusTitle.text = "Đang tạm tắt — An toàn dùng Ngân hàng & VNeID"
+            binding.tvStatusDesc.isVisible = true
+            binding.tvStatusDesc.text =
+                "Trợ năng đã tắt hoàn toàn. Dùng xong Ngân hàng / VNeID hãy bấm nút bên dưới để bật lại."
+            binding.layoutMissingSteps.isVisible = true
+            binding.btnFixMic.isVisible = false
+            binding.btnAppDetails.isVisible = false
+            binding.btnFixBattery.isVisible = false
+            binding.btnBankPause.isVisible = false
+            binding.btnFixAccessibility.isVisible = true
+            binding.btnFixAccessibility.text = getString(R.string.btn_bank_resume)
+            return
+        }
         binding.tvStatusTitle.text = when {
             !hasAcc && CallLifecyclePolicy.needsAccessibility(Build.VERSION.SDK_INT, connected) ->
                 "CHƯA BẬT TRỢ NĂNG — Chưa thể tự ghi Zalo"
@@ -178,6 +205,7 @@ class HomeFragment : Fragment() {
         binding.btnFixAccessibility.text = if (restricted) "Bước 2: Mở cài đặt Trợ năng"
             else getString(R.string.btn_fix_accessibility)
         binding.btnFixBattery.isVisible = ready && !PermissionHelper.isIgnoringBatteryOptimizations(ctx)
+        binding.btnBankPause.isVisible = connected && ready
         binding.layoutMissingSteps.isVisible = !ready || binding.btnFixBattery.isVisible
     }
 

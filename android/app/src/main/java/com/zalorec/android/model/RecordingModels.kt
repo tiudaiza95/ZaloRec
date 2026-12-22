@@ -26,6 +26,19 @@ enum class CallDirection(val wireValue: String) {
     }
 }
 
+enum class AudioSourceOption(val wireValue: String, val labelVi: String) {
+    AUTO("auto", "Mặc định (Nhận diện giọng nói)"),
+    UNPROCESSED("unprocessed", "Micro thô (Thử cho Samsung)"),
+    MIC("mic", "Micro chuẩn"),
+    VOICE_COMMUNICATION("voice_comm", "Đàm thoại VoIP"),
+    CAMCORDER("camcorder", "Micro quay phim");
+
+    companion object {
+        fun fromWire(value: String?): AudioSourceOption =
+            entries.firstOrNull { it.wireValue.equals(value?.trim(), ignoreCase = true) } ?: AUTO
+    }
+}
+
 enum class LibraryFilter {
     ALL,
     VIDEO,

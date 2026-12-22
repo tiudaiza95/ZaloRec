@@ -1,8 +1,11 @@
 package com.zalorec.android
 
 import android.media.AudioDeviceInfo
+import android.media.MediaRecorder
 import android.os.Build
 import com.zalorec.android.audio.AudioCaptureEngine
+import com.zalorec.android.model.AudioSourceOption
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,5 +36,33 @@ class AudioPolicyTest {
         assertTrue(AudioCaptureEngine.isBluetoothDeviceType(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, Build.VERSION_CODES.N))
         assertTrue(AudioCaptureEngine.isBluetoothDeviceType(AudioDeviceInfo.TYPE_BLE_HEADSET, Build.VERSION_CODES.S))
         assertFalse(AudioCaptureEngine.isBluetoothDeviceType(AudioDeviceInfo.TYPE_WIRED_HEADSET, Build.VERSION_CODES.UPSIDE_DOWN_CAKE))
+    }
+
+    @Test
+    fun sourcePriorityRespectsUserSelectionWithSafeFallbacks() {
+        assertEquals(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            AudioCaptureEngine.buildSourcePriority(AudioSourceOption.AUTO).first().first
+        )
+        assertEquals(
+            MediaRecorder.AudioSource.UNPROCESSED,
+            AudioCaptureEngine.buildSourcePriority(AudioSourceOption.UNPROCESSED).first().first
+        )
+        assertEquals(
+            MediaRecorder.AudioSource.MIC,
+            AudioCaptureEngine.buildSourcePriority(AudioSourceOption.MIC).first().first
+        )
+        assertEquals(
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            AudioCaptureEngine.buildSourcePriority(AudioSourceOption.VOICE_COMMUNICATION).first().first
+        )
+        assertEquals(
+            MediaRecorder.AudioSource.CAMCORDER,
+            AudioCaptureEngine.buildSourcePriority(AudioSourceOption.CAMCORDER).first().first
+        )
+        assertEquals(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            AudioCaptureEngine.buildSourcePriority(AudioSourceOption.UNPROCESSED)[1].first
+        )
     }
 }

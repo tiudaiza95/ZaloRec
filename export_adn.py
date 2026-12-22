@@ -575,6 +575,17 @@ def build_report() -> str:
     add('  - Thẻ bản ghi có nhãn chiều gọi, cảnh báo mất tiếng và ngày giờ tiếng Việt. Vẫn đọc được dữ liệu cũ.')
     add('')
 
+    add('* Phiên bản v1.3.3 (versionCode 10303):')
+    add('  - Thêm nút 1 chạm "Tạm tắt để dùng Ngân hàng / VNeID" ngay trên màn hình chính và ô Bật/Tắt nhanh')
+    add('    (Quick Settings Tile `ZaloRecTileService`) trên thanh kéo xuống; tắt Trợ năng bằng `disableSelf()`')
+    add('    và khóa không cho Standby FGS tự chạy lại (`bankSafePaused`).')
+    add('  - Thêm nút "Bật lại tự ghi Zalo" mở thẳng tới trang Trợ năng (kèm highlight mục ZaloRec nếu ROM hỗ trợ).')
+    add('  - Kiểm tra thực tế loa ngoài sau `setCommunicationDevice()` (API 31+) và tự động bấm nút Loa ngoài')
+    add('    trên màn hình Zalo làm phương án dự phòng nếu hệ điều hành chưa bật loa ngoài.')
+    add('  - Mở lại tùy chọn Nguồn thu âm trong Cài đặt (`Mặc định`, `Micro thô UNPROCESSED`, `Micro chuẩn`,')
+    add('    `Đàm thoại VoIP`, `Micro quay phim`) và ghi mã nguồn thu thực tế vào `DiagnosticLog`.')
+    add('')
+
     # PHAN 6
     add(sep)
     add('6. LỘ TRÌNH KIẾN TRÚC ĐA NỀN TẢNG: HOÀN THIỆN ANDROID APK & HƯỚNG TỚI iOS')

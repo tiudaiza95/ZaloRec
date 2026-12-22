@@ -6,6 +6,7 @@ import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.media.MediaRecorder
 import android.os.Build
+import com.zalorec.android.model.AudioSourceOption
 import java.io.File
 import kotlin.math.log10
 
@@ -45,13 +46,16 @@ class AudioCaptureEngine(context: Context) {
     val hasCapturedNonZeroAudio: Boolean
         get() = nonZeroFramesSeen
 
-    fun start(targetFile: File): Result<String> {
+    fun start(
+        targetFile: File,
+        preferredSource: AudioSourceOption = AudioSourceOption.AUTO
+    ): Result<String> {
         stopSilently()
 
         targetFile.parentFile?.mkdirs()
         nonZeroFramesSeen = false
 
-        val candidates = buildSourcePriority()
+        val candidates = buildSourcePriority(preferredSource)
         var lastError: Exception? = null
 
         for ((sourceCode, label) in candidates) {
@@ -94,12 +98,39 @@ class AudioCaptureEngine(context: Context) {
     /**
      * Enables phone speakerphone safely AFTER call audio routing settles (never hijacks initial VoIP setup),
      * skipping when wired or Bluetooth headphones are connected.
+     * Returns true when speakerphone is active, skipped intentionally, or not requested.
      */
-    fun enableSpeakerphoneIfNeeded(autoSpeakerphone: Boolean) {
-        if (!autoSpeakerphone || speakerToggledByUs || recorder == null) return
+    fun enableSpeakerphoneIfNeeded(autoSpeakerphone: Boolean): Boolean {
+        if (!autoSpeakerphone || recorder == null) return true
         val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        if (isHeadsetOrBluetoothConnected(audioManager)) return
+        if (isHeadsetOrBluetoothConnected(audioManager)) return true
+        if (isSpeakerphoneActuallyOn(audioManager)) return true
+        if (speakerToggledByUs) return false
         enableSpeakerphoneSafely(audioManager)
+        return isSpeakerphoneActuallyOn(audioManager)
+    }
+
+    fun isSpeakerphoneActuallyOn(): Boolean {
+        return try {
+            val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            isSpeakerphoneActuallyOn(audioManager)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun isSpeakerphoneActuallyOn(audioManager: AudioManager): Boolean {
+        return try {
+            val commOn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                audioManager.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+            } else {
+                false
+            }
+            @Suppress("DEPRECATION")
+            commOn || audioManager.isSpeakerphoneOn
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /**
@@ -209,14 +240,6 @@ class AudioCaptureEngine(context: Context) {
         }
     }
 
-    private fun buildSourcePriority(): List<Pair<Int, String>> {
-        val voiceRec = MediaRecorder.AudioSource.VOICE_RECOGNITION to "Nhận diện giọng nói"
-        val voiceComm = MediaRecorder.AudioSource.VOICE_COMMUNICATION to "Đàm thoại VoIP"
-        val mic = MediaRecorder.AudioSource.MIC to "Micro chuẩn"
-
-        return listOf(voiceRec, mic, voiceComm)
-    }
-
     fun isBluetoothOutputConnected(): Boolean {
         return try {
             val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -246,7 +269,9 @@ class AudioCaptureEngine(context: Context) {
                 if (speaker != null && audioManager.setCommunicationDevice(speaker)) {
                     usedCommunicationDeviceApi = true
                     speakerToggledByUs = true
-                    return
+                    if (isSpeakerphoneActuallyOn(audioManager)) {
+                        return
+                    }
                 }
             }
             @Suppress("DEPRECATION")
@@ -291,6 +316,22 @@ class AudioCaptureEngine(context: Context) {
     }
 
     companion object {
+        internal fun buildSourcePriority(option: AudioSourceOption = AudioSourceOption.AUTO): List<Pair<Int, String>> {
+            val voiceRec = MediaRecorder.AudioSource.VOICE_RECOGNITION to "Nhận diện giọng nói"
+            val unprocessed = MediaRecorder.AudioSource.UNPROCESSED to "Micro thô"
+            val mic = MediaRecorder.AudioSource.MIC to "Micro chuẩn"
+            val voiceComm = MediaRecorder.AudioSource.VOICE_COMMUNICATION to "Đàm thoại VoIP"
+            val camcorder = MediaRecorder.AudioSource.CAMCORDER to "Micro quay phim"
+
+            return when (option) {
+                AudioSourceOption.AUTO -> listOf(voiceRec, mic, voiceComm)
+                AudioSourceOption.UNPROCESSED -> listOf(unprocessed, voiceRec, mic, voiceComm)
+                AudioSourceOption.MIC -> listOf(mic, voiceRec, voiceComm)
+                AudioSourceOption.VOICE_COMMUNICATION -> listOf(voiceComm, voiceRec, mic)
+                AudioSourceOption.CAMCORDER -> listOf(camcorder, voiceRec, mic, voiceComm)
+            }
+        }
+
         internal fun isHeadsetOrBluetoothDeviceType(type: Int, sdkInt: Int): Boolean {
             if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
                 type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||

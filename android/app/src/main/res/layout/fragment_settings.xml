@@ -66,6 +66,15 @@
                     android:textColor="@color/text_primary"
                     android:minHeight="56dp"
                     android:singleLine="false" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAudioSource"
+                    style="@style/ZaloRec.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textColor="@color/text_primary"
+                    android:minHeight="56dp"
+                    android:singleLine="false" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
         <com.google.android.material.card.MaterialCardView

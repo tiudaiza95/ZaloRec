@@ -13,6 +13,7 @@ import androidx.lifecycle.MutableLiveData
 import com.zalorec.android.audio.AudioCaptureEngine
 import com.zalorec.android.data.AppSettings
 import com.zalorec.android.data.RecordingRepository
+import com.zalorec.android.model.AudioSourceOption
 import com.zalorec.android.model.CallDirection
 import com.zalorec.android.model.CallType
 import com.zalorec.android.model.RecordingItem
@@ -36,6 +37,7 @@ data class RecordingUiState(
     val osSilencedWarning: Boolean = false,
     val bluetoothWarning: Boolean = false,
     val refreshOverlay: Boolean = false,
+    val needsSpeakerUiTap: Boolean = false,
     val lastSavedItem: RecordingItem? = null,
     val lastSavedNotice: String = "",
     val errorNotice: String = ""
@@ -86,6 +88,7 @@ object RecordingSessionController {
     private var hasCallEvidence = false
     private var silentWarningTriggered: Boolean = false
     private var speakerphoneTriggeredForSession: Boolean = false
+    private var pendingSpeakerUiTap: Boolean = false
     private var tickCallback: ((RecordingUiState) -> Unit)? = null
 
     private val tickerRunnable = object : Runnable {
@@ -137,6 +140,9 @@ object RecordingSessionController {
                         if (screenOn) LogEvent.osSilenced else LogEvent.osSilencedScreenOff)
                     needsReacquire = sample.retryDue && isAutomaticSession && hasCallEvidence
 
+                    val triggerSpeakerTap = pendingSpeakerUiTap
+                    pendingSpeakerUiTap = false
+
                     snapshot = RecordingUiState(
                         isStandbyActive = standbyFlag,
                         isRecording = true,
@@ -148,6 +154,7 @@ object RecordingSessionController {
                         silentWarning = silentWarningTriggered || sample.warning,
                         osSilencedWarning = sample.warning,
                         refreshOverlay = sample.refreshOverlay,
+                        needsSpeakerUiTap = triggerSpeakerTap,
                         bluetoothWarning = eng.isBluetoothOutputConnected()
                     )
                     publish(snapshot)
@@ -156,7 +163,13 @@ object RecordingSessionController {
 
             ctxForSpeaker?.let { ctx ->
                 val settings = AppSettings(ctx)
-                engine?.enableSpeakerphoneIfNeeded(settings.autoSpeakerphone)
+                val speakerOk = engine?.enableSpeakerphoneIfNeeded(settings.autoSpeakerphone) ?: true
+                if (settings.autoSpeakerphone) {
+                    DiagnosticLog.event(if (speakerOk) LogEvent.speakerApiOk else LogEvent.speakerApiFail)
+                    if (!speakerOk) {
+                        synchronized(lock) { pendingSpeakerUiTap = true }
+                    }
+                }
             }
 
             if (needsReacquire) {
@@ -262,7 +275,7 @@ object RecordingSessionController {
             val targetFile = repo.uniqueAudioFile(resolvedCaller, nowMs, "m4a")
             val cap = AudioCaptureEngine(ctx)
 
-            val started = cap.start(targetFile)
+            val started = cap.start(targetFile, settings.audioSource)
             if (started.isFailure) {
                 DiagnosticLog.event(LogEvent.startErr)
                 val err = started.exceptionOrNull()?.message ?: "Không thể ghi âm lúc này."
@@ -277,6 +290,7 @@ object RecordingSessionController {
             }
 
             DiagnosticLog.event(LogEvent.startOk)
+            DiagnosticLog.startSource(cap.activeSourceCode)
             serviceOwned = context is CallRecordingService
             engine = cap
             activeFile = targetFile
@@ -292,6 +306,7 @@ object RecordingSessionController {
             hasCallEvidence = automatic
             silentWarningTriggered = false
             speakerphoneTriggeredForSession = false
+            pendingSpeakerUiTap = false
 
             if (settings.vibrateFeedback) {
                 vibrateShort(ctx)
@@ -369,9 +384,10 @@ object RecordingSessionController {
             val restartMs = System.currentTimeMillis()
             val newFile = repo.uniqueAudioFile(CallTitleParser.recordingName(caller, true, segmentNumber), restartMs, "m4a")
             val fresh = AudioCaptureEngine(ctx)
-            val res = fresh.start(newFile)
+            val res = fresh.start(newFile, AudioSourceOption.AUTO)
             DiagnosticLog.event(if (res.isSuccess) LogEvent.startOk else LogEvent.startErr)
             if (res.isSuccess) {
+                DiagnosticLog.startSource(fresh.activeSourceCode)
                 engine = fresh
                 activeFile = newFile
                 startedAtMs = restartMs
@@ -487,6 +503,7 @@ object RecordingSessionController {
             hadOsSilence = recovery.hadWarning
             keepStandby = standbyFlag
             activeFile = null
+            pendingSpeakerUiTap = false
             captureResult = try {
                 eng.stop()
             } finally {

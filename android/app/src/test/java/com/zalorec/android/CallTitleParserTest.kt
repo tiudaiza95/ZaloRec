@@ -139,4 +139,16 @@ class CallTitleParserTest {
         val mixed = CallTitleParser.sanitizeCallerForFilename("a".repeat(79) + "📞")
         assertEquals(mixed, mixed.toByteArray().toString(Charsets.UTF_8))
     }
+
+    @Test
+    fun detectsSpeakerButtonLabelsAndRejectsEarpieceOrOffLabels() {
+        assertTrue(CallTitleParser.isSpeakerButtonLabel("Loa ngoài"))
+        assertTrue(CallTitleParser.isSpeakerButtonLabel("Loa"))
+        assertTrue(CallTitleParser.isSpeakerButtonLabel("Speaker"))
+        assertTrue(CallTitleParser.isSpeakerButtonLabel("Bật loa ngoài"))
+        assertFalse(CallTitleParser.isSpeakerButtonLabel("Loa trong"))
+        assertFalse(CallTitleParser.isSpeakerButtonLabel("Tắt loa ngoài"))
+        assertFalse(CallTitleParser.isSpeakerButtonLabel("Kết thúc"))
+        assertFalse(CallTitleParser.isSpeakerButtonLabel("Tắt tiếng"))
+    }
 }

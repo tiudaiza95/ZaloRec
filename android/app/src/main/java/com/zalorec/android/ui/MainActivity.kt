@@ -144,8 +144,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun ensureStandbyIfReady() {
-        if (!PermissionHelper.hasMicPermission(this) || !settings.autoRecordZalo ||
-            com.zalorec.android.service.ZaloCallAccessibilityService.isServiceConnected
+        if (!com.zalorec.android.util.CallLifecyclePolicy.shouldRunStandby(
+                hasMic = PermissionHelper.hasMicPermission(this),
+                autoRecord = settings.autoRecordZalo,
+                accessibilityConnected = com.zalorec.android.service.ZaloCallAccessibilityService.isServiceConnected,
+                bankSafePaused = settings.bankSafePaused
+            )
         ) {
             if (RecordingSessionController.isStandbyActiveNow()) {
                 CallRecordingService.stopStandby(this)

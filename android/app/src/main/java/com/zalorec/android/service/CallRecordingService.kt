@@ -98,8 +98,13 @@ class CallRecordingService : Service() {
 
     private fun handleStartStandby() {
         if (ownsRecording) return
-        if (ZaloCallAccessibilityService.isServiceConnected || !AppSettings(this).autoRecordZalo ||
-            !PermissionHelper.hasMicPermission(this)
+        val settings = AppSettings(this)
+        if (!CallLifecyclePolicy.shouldRunStandby(
+                hasMic = PermissionHelper.hasMicPermission(this),
+                autoRecord = settings.autoRecordZalo,
+                accessibilityConnected = ZaloCallAccessibilityService.isServiceConnected,
+                bankSafePaused = settings.bankSafePaused
+            )
         ) {
             handleStopStandby()
             return
@@ -154,8 +159,13 @@ class CallRecordingService : Service() {
         val result = RecordingSessionController.startRecording(this, automatic, displayCaller, callType)
         if (result.isFailure) {
             promotionBlocked = true
-            if (standbyEnabled && AppSettings(this).autoRecordZalo && PermissionHelper.hasMicPermission(this) &&
-                !ZaloCallAccessibilityService.isServiceConnected
+            val settings = AppSettings(this)
+            if (standbyEnabled && CallLifecyclePolicy.shouldRunStandby(
+                    hasMic = PermissionHelper.hasMicPermission(this),
+                    autoRecord = settings.autoRecordZalo,
+                    accessibilityConnected = ZaloCallAccessibilityService.isServiceConnected,
+                    bankSafePaused = settings.bankSafePaused
+                )
             ) {
                 if (!promoteToForeground(buildStandbyNotification(this), false)) handleStopStandby()
             } else {
@@ -186,8 +196,13 @@ class CallRecordingService : Service() {
             postRecordingSavedNotification(this, savedItem)
         }
 
-        if (standbyEnabled && AppSettings(this).autoRecordZalo && PermissionHelper.hasMicPermission(this) &&
-            !ZaloCallAccessibilityService.isServiceConnected
+        val settings = AppSettings(this)
+        if (standbyEnabled && CallLifecyclePolicy.shouldRunStandby(
+                hasMic = PermissionHelper.hasMicPermission(this),
+                autoRecord = settings.autoRecordZalo,
+                accessibilityConnected = ZaloCallAccessibilityService.isServiceConnected,
+                bankSafePaused = settings.bankSafePaused
+            )
         ) {
             RecordingSessionController.setStandbyActive(true)
             val standbyNotif = buildStandbyNotification(this)
@@ -551,8 +566,13 @@ class CallRecordingService : Service() {
         }
 
         fun startStandby(context: Context) {
-            if (ZaloCallAccessibilityService.isServiceConnected || !PermissionHelper.hasMicPermission(context) ||
-                !AppSettings(context).autoRecordZalo || RecordingSessionController.isRecordingNow()
+            val settings = AppSettings(context)
+            if (!CallLifecyclePolicy.shouldRunStandby(
+                    hasMic = PermissionHelper.hasMicPermission(context),
+                    autoRecord = settings.autoRecordZalo,
+                    accessibilityConnected = ZaloCallAccessibilityService.isServiceConnected,
+                    bankSafePaused = settings.bankSafePaused
+                ) || RecordingSessionController.isRecordingNow()
             ) return
             val intent = Intent(context, CallRecordingService::class.java).apply {
                 action = ACTION_START_STANDBY

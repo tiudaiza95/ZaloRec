@@ -201,4 +201,13 @@ class CallLifecyclePolicyTest {
         listeners.current!!.invoke(VoipAudioMonitor.AudioCallSnapshot(true, true, true))
         assertEquals(listOf(false, false, false, true), calls)
     }
+
+    @Test
+    fun bankSafePausedAlwaysDisablesStandbyFallback() {
+        assertTrue(CallLifecyclePolicy.shouldRunStandby(true, true, false, false))
+        assertFalse(CallLifecyclePolicy.shouldRunStandby(true, true, false, true))
+        assertFalse(CallLifecyclePolicy.shouldRunStandby(true, true, true, false))
+        assertFalse(CallLifecyclePolicy.shouldRunStandby(false, true, false, false))
+        assertFalse(CallLifecyclePolicy.shouldRunStandby(true, false, false, false))
+    }
 }

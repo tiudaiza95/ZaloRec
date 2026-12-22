@@ -61,6 +61,13 @@ object CallLifecyclePolicy {
 
     fun needsAccessibility(sdk: Int, connected: Boolean) = sdk >= 34 && !connected
 
+    fun shouldRunStandby(
+        hasMic: Boolean,
+        autoRecord: Boolean,
+        accessibilityConnected: Boolean,
+        bankSafePaused: Boolean
+    ): Boolean = hasMic && autoRecord && !accessibilityConnected && !bankSafePaused
+
     fun shouldDiscardShortSegment(automatic: Boolean, enabled: Boolean, durationSec: Double, minSeconds: Int) =
         automatic && enabled && durationSec < minSeconds
 

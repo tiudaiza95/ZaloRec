@@ -45,6 +45,9 @@
     <string name="btn_fix_accessibility">Mở cài đặt Trợ năng</string>
     <string name="btn_fix_battery">Kiểm tra cài đặt pin</string>
     <string name="btn_open_guide">Hướng dẫn cấp quyền</string>
+    <string name="tile_zalorec_label">Ghi âm Zalo</string>
+    <string name="btn_bank_pause">Tạm tắt để dùng Ngân hàng / VNeID</string>
+    <string name="btn_bank_resume">Bật lại tự ghi Zalo</string>
     <string name="tv_timer">00:00:00</string>
     <string name="switch_home_auto">Tự ghi cuộc gọi Zalo</string>
     <string name="switch_home_speaker">Tự bật loa ngoài khi gọi</string>

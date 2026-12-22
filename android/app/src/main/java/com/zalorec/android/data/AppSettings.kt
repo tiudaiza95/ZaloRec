@@ -2,6 +2,7 @@ package com.zalorec.android.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.zalorec.android.model.AudioSourceOption
 
 class AppSettings(context: Context) {
 
@@ -43,6 +44,14 @@ class AppSettings(context: Context) {
         get() = prefs.getLong(KEY_LAST_UPDATE_CHECK_MS, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_MS, value.coerceAtLeast(0L)).apply()
 
+    var bankSafePaused: Boolean
+        get() = prefs.getBoolean(KEY_BANK_SAFE_PAUSED, false)
+        set(value) = prefs.edit().putBoolean(KEY_BANK_SAFE_PAUSED, value).apply()
+
+    var audioSource: AudioSourceOption
+        get() = AudioSourceOption.fromWire(prefs.getString(KEY_AUDIO_SOURCE, null))
+        set(value) = prefs.edit().putString(KEY_AUDIO_SOURCE, value.wireValue).apply()
+
     companion object {
         private const val PREFS_NAME = "zalorec_settings"
         private const val KEY_AUTO_RECORD = "auto_record_zalo"
@@ -52,5 +61,7 @@ class AppSettings(context: Context) {
         private const val KEY_VIBRATE = "vibrate_feedback"
         private const val KEY_RETENTION_DAYS = "retention_days"
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
+        private const val KEY_BANK_SAFE_PAUSED = "bank_safe_paused"
+        private const val KEY_AUDIO_SOURCE = "audio_source_option"
     }
 }

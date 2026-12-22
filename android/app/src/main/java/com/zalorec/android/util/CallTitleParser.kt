@@ -128,6 +128,19 @@ object CallTitleParser {
         "call", "voip", "zavi", "rtc", "meeting", "videocall", "audiocall", "incall"
     )
 
+    private val SPEAKER_ON_LABELS = setOf(
+        "loa ngoai", "loa", "speaker", "speakerphone", "bat loa ngoai", "turn on speaker"
+    )
+
+    fun isSpeakerButtonLabel(label: String?): Boolean {
+        val p = plain(label).trimEnd('.', '…', ' ', ':')
+        if (p.isEmpty()) return false
+        if (p.contains("tat loa") || p.contains("loa trong") || p.contains("turn off") || p.contains("earpiece")) {
+            return false
+        }
+        return p in SPEAKER_ON_LABELS
+    }
+
     fun isZaloPackage(name: String): Boolean =
         name == "com.zing.zalo" || name == "vn.com.vng.zavi"
 

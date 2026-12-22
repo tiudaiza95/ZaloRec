@@ -103,6 +103,22 @@
                         android:minHeight="48dp"
                         android:singleLine="false" />
                 </LinearLayout>
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnBankPause"
+                    style="@style/ZaloRec.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="4dp"
+                    android:text="@string/btn_bank_pause"
+                    android:textSize="15sp"
+                    android:letterSpacing="0"
+                    android:minHeight="48dp"
+                    android:singleLine="false"
+                    android:visibility="gone" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
         <com.google.android.material.card.MaterialCardView

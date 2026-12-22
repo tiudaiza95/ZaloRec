@@ -14,6 +14,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.zalorec.android.BuildConfig
 import com.zalorec.android.data.AppSettings
 import com.zalorec.android.databinding.FragmentSettingsBinding
+import com.zalorec.android.model.AudioSourceOption
 import com.zalorec.android.service.CallRecordingService
 import com.zalorec.android.update.AppUpdater
 import com.zalorec.android.update.UpdateCheckResult
@@ -60,6 +61,7 @@ class SettingsFragment : Fragment() {
             settings.autoRecordZalo = checked
             val ctx = requireContext()
             if (checked) {
+                settings.bankSafePaused = false
                 if (PermissionHelper.hasMicPermission(ctx)) {
                     (activity as? MainActivity)?.ensureStandbyIfReady()
                 } else {
@@ -78,6 +80,7 @@ class SettingsFragment : Fragment() {
             settings.ignoreShortCalls = checked
         }
         binding.btnRetention.setOnClickListener { pickRetentionDays() }
+        binding.btnAudioSource.setOnClickListener { pickAudioSource() }
         binding.btnShowSetupGuide.setOnClickListener { SetupGuideDialog.show(requireContext(), viewLifecycleOwner) }
         binding.btnCheckUpdate.setOnClickListener { checkForUpdatesNow() }
         val context = requireContext()
@@ -158,6 +161,7 @@ class SettingsFragment : Fragment() {
         syncSwitches()
         binding.swIgnoreShort.text = "Bỏ qua cuộc gọi dưới ${settings.minCallSeconds} giây"
         binding.btnRetention.text = "Tự dọn bản ghi cũ: ${formatRetention(settings.retentionDays)}"
+        binding.btnAudioSource.text = "Nguồn thu âm: ${settings.audioSource.labelVi}"
         binding.tvCurrentVersionInfo.text = "ZaloRec v${BuildConfig.VERSION_NAME}"
 
         val ctx = requireContext()
@@ -179,6 +183,22 @@ class SettingsFragment : Fragment() {
             .setTitle("Tự dọn bản ghi cũ (luôn giữ mục ★ Quan trọng)")
             .setSingleChoiceItems(labels, currentIdx) { dialog, which ->
                 settings.retentionDays = values[which]
+                refreshSummaries()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Đóng", null)
+            .create().showUntilDestroyed(viewLifecycleOwner)
+    }
+
+    private fun pickAudioSource() {
+        val options = AudioSourceOption.entries.toTypedArray()
+        val labels = options.map { it.labelVi }.toTypedArray()
+        val currentIdx = options.indexOf(settings.audioSource).coerceAtLeast(0)
+
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Chọn nguồn thu âm (Thử 'Micro thô' nếu mất tiếng bên kia)")
+            .setSingleChoiceItems(labels, currentIdx) { dialog, which ->
+                settings.audioSource = options[which]
                 refreshSummaries()
                 dialog.dismiss()
             }

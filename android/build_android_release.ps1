@@ -1,4 +1,4 @@
-# Automated Release Build & DPAPI Keystore Signer for ZaloRec Android
+﻿# Automated Release Build & DPAPI Keystore Signer for ZaloRec Android
 # Mirrors TienLenCute's AndroidBuildPipeline.cs signing & OTA manifest workflow.
 $ErrorActionPreference = 'Stop'
 
@@ -134,7 +134,7 @@ $versionObj = [ordered]@{
     version_code = $versionCode
     apk_url      = "https://github.com/tiudaiza95/ZaloRec/releases/download/android-v$versionName/ZaloRec-Android-$versionName.apk"
     apk_sha256   = $sha256
-    notes        = "ZaloRec v$versionName. Giữ màn hình sáng khi ghi cuộc gọi, tránh tách bản ghi khi màn hình tắt. Thêm cảnh báo mất tiếng, chiều cuộc gọi và ngày giờ dễ đọc."
+    notes        = "ZaloRec v$versionName. Thêm nút 1 chạm Tạm tắt dùng Ngân hàng / VNeID (và ô Bật/Tắt nhanh trên thanh kéo xuống), cải thiện tự bật loa ngoài và thêm tùy chọn nguồn thu Micro thô cho Samsung Android 16."
     force_update = $false
 }
 $jsonOut = ($versionObj | ConvertTo-Json -Depth 4).Replace("`r`n", "`n")

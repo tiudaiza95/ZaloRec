@@ -7,10 +7,17 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.zalorec.android.data.AppSettings
+import com.zalorec.android.service.CallRecordingService
+import com.zalorec.android.service.DiagnosticLog
+import com.zalorec.android.service.LogEvent
+import com.zalorec.android.service.RecordingSessionController
 import com.zalorec.android.service.ZaloCallAccessibilityService
+import com.zalorec.android.service.ZaloRecTileService
 
 object PermissionHelper {
 
@@ -47,12 +54,50 @@ object PermissionHelper {
         return pm.isIgnoringBatteryOptimizations(context.packageName)
     }
 
-    fun openAccessibilitySettings(context: Context) {
-        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    fun buildAccessibilitySettingsIntent(context: Context): Intent {
+        val component = ComponentName(context, ZaloCallAccessibilityService::class.java).flattenToString()
+        val args = Bundle().apply {
+            putString(":settings:fragment_args_key", component)
         }
-        runCatching { context.startActivity(intent) }.onFailure {
-            android.widget.Toast.makeText(context, "Hãy mở Cài đặt và chọn ZaloRec.", android.widget.Toast.LENGTH_LONG).show()
+        return Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(":settings:fragment_args_key", component)
+            putExtra(":settings:show_fragment_args", args)
+        }
+    }
+
+    fun openAccessibilitySettings(context: Context) {
+        val target = buildAccessibilitySettingsIntent(context)
+        runCatching { context.startActivity(target) }.onFailure {
+            val fallback = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(fallback) }.onFailure {
+                android.widget.Toast.makeText(context, "Hãy mở Cài đặt và chọn ZaloRec.", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun pauseForBanking(context: Context) {
+        val appCtx = context.applicationContext
+        AppSettings(appCtx).bankSafePaused = true
+        if (RecordingSessionController.isRecordingNow()) {
+            CallRecordingService.stopActiveRecording(appCtx)
+        }
+        CallRecordingService.stopStandby(appCtx)
+        ZaloCallAccessibilityService.disableForBanking()
+        ZaloRecTileService.requestRefresh(appCtx)
+    }
+
+    fun resumeFromBanking(context: Context) {
+        val appCtx = context.applicationContext
+        val settings = AppSettings(appCtx)
+        settings.bankSafePaused = false
+        settings.autoRecordZalo = true
+        DiagnosticLog.event(LogEvent.bankResume)
+        ZaloRecTileService.requestRefresh(appCtx)
+        if (!isAccessibilityEnabled(appCtx)) {
+            openAccessibilitySettings(appCtx)
         }
     }
 
