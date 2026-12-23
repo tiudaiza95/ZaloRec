@@ -1,5 +1,7 @@
 package com.zalorec.android
 
+import android.media.MediaRecorder
+
 import com.zalorec.android.model.CallType
 import com.zalorec.android.service.*
 import com.zalorec.android.util.CallSignals
@@ -12,6 +14,18 @@ import java.util.concurrent.Executors
 
 class DiagnosticLogTest {
     @get:Rule val folder = TemporaryFolder()
+
+    @Test fun recoveryLogContainsOnlyTimestampAndActualSourceCodes() {
+        val dir = folder.newFolder()
+        DiagnosticLog.init(dir)
+        DiagnosticLog.reacquire(MediaRecorder.AudioSource.UNPROCESSED, MediaRecorder.AudioSource.VOICE_RECOGNITION)
+        DiagnosticLog.reacquire(MediaRecorder.AudioSource.UNPROCESSED, -1)
+        DiagnosticLog.flush()
+        val lines = File(dir, "diagnostic.log").readLines()
+        assertEquals(2, lines.size)
+        assertTrue(Regex("""\d{2}:\d{2}:\d{2} reacquire\(from=9,to=6\)""").matches(lines[0]))
+        assertTrue(Regex("""\d{2}:\d{2}:\d{2} reacquire\(from=9,to=-1\)""").matches(lines[1]))
+    }
 
     @Test fun concurrentRotationAndClearAreDurable() {
         val dir = folder.newFolder()

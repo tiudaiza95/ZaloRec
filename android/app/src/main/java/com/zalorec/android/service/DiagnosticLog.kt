@@ -10,9 +10,9 @@ import java.util.concurrent.Executors
 
 internal enum class LogEvent {
     accessibilityOn, accessibilityOff, standbyOn, standbyOff, scheduleStart, cancelStart,
-    startOk, startErr, fallbackA11yStart, osSilenced, osSilencedScreenOff, reacquire, discardedShort, saveErr,
+    startOk, startErr, fallbackA11yStart, osSilenced, osSilencedScreenOff, discardedShort, saveErr,
     promotionBlockedSecurity, promotionBlockedBackground, promotionBlockedOther, overlayErr,
-    bankPause, bankResume, speakerApiOk, speakerApiFail, speakerUiTap
+    bankPause, bankResume, speakerApiOk, speakerApiFail
 }
 
 internal enum class StopReason { chat, ended, grace, disabled, permission, manual, disconnected, destroyed }
@@ -45,6 +45,7 @@ internal object DiagnosticLog {
     fun stop(reason: StopReason) = append("stopTrigger(reason=$reason)")
     fun saved(seconds: Double) = append("saved(sec=${seconds.toLong()})")
     fun startSource(sourceCode: Int) = append("startSrc(code=$sourceCode)")
+    fun reacquire(from: Int, to: Int) = append("reacquire(from=$from,to=$to)")
     fun monitor(owner: VoipAudioMonitor.MonitorOwner, attached: Boolean) =
         append("VoipAudioMonitor ${if (attached) "attach" else "detach"} $owner")
 

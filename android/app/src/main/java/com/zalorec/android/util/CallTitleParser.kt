@@ -105,21 +105,26 @@ object CallTitleParser {
     private val WAITING = setOf("dang goi", "dang goi video", "dang goi thoai", "dang do chuong",
         "ringing", "calling", "dang ket noi", "cho phan hoi", "connecting", "dialing", "dialling")
 
+    // Labels are passive call evidence only. Neither state nor action text permits a tap.
+    private val SPEAKER_ON_LABELS = setOf(
+        "loa ngoai", "loa", "speaker", "speakerphone", "bat loa ngoai", "turn on speaker"
+    )
+    private val SPEAKER_OTHER_LABELS = setOf("loa trong", "earpiece", "tat loa ngoai", "turn off speaker")
+
     private val CONTROL_BUTTON_LABELS = setOf(
         "ket thuc", "ket thuc cuoc goi", "tat may", "end call", "hang up", "gac may",
-        "loa ngoai", "loa", "speaker", "loa trong",
         "tat tieng", "bat tieng", "tat mic", "bat mic", "mic", "mute", "unmute", "micro",
         "camera", "bat camera", "tat camera", "lat camera", "doi camera", "switch camera",
         "tra loi", "nghe may", "chap nhan", "answer", "accept",
         "tu choi", "decline", "reject",
         "thu nho", "minimize", "them nguoi", "add", "hieu ung", "effects", "bo loc",
         "chia se man hinh", "dung chia se", "bluetooth", "tai nghe", "gui tin nhan"
-    )
+    ) + SPEAKER_OTHER_LABELS
 
     // Count distinct functions, not aliases of the same control.
     private val CONTROLS = listOf(
         setOf("ket thuc", "ket thuc cuoc goi", "tat may", "end call", "gac may", "hang up"),
-        setOf("loa ngoai", "loa", "loa trong", "speaker", "speakerphone"),
+        SPEAKER_ON_LABELS + SPEAKER_OTHER_LABELS,
         setOf("tat tieng", "bat tieng", "tat mic", "bat mic", "mute", "unmute", "mic"),
         setOf("lat camera", "doi camera", "tat camera", "bat camera", "switch camera", "camera")
     )
@@ -128,18 +133,8 @@ object CallTitleParser {
         "call", "voip", "zavi", "rtc", "meeting", "videocall", "audiocall", "incall"
     )
 
-    private val SPEAKER_ON_LABELS = setOf(
-        "loa ngoai", "loa", "speaker", "speakerphone", "bat loa ngoai", "turn on speaker"
-    )
-
-    fun isSpeakerButtonLabel(label: String?): Boolean {
-        val p = plain(label).trimEnd('.', '…', ' ', ':')
-        if (p.isEmpty()) return false
-        if (p.contains("tat loa") || p.contains("loa trong") || p.contains("turn off") || p.contains("earpiece")) {
-            return false
-        }
-        return p in SPEAKER_ON_LABELS
-    }
+    fun isSpeakerButtonLabel(label: String?): Boolean =
+        plain(label).trimEnd('.', '…', ' ', ':') in SPEAKER_ON_LABELS
 
     fun isZaloPackage(name: String): Boolean =
         name == "com.zing.zalo" || name == "vn.com.vng.zavi"
@@ -189,7 +184,7 @@ object CallTitleParser {
         if (PURE_TIMER_REGEX.matches(candidate)) return ""
         val plainCandidate = plain(candidate)
         if (plainCandidate in TRANSIENT_TITLES_PLAIN) return ""
-        if (plainCandidate in CONTROL_BUTTON_LABELS) return ""
+        if (plainCandidate in CONTROL_BUTTON_LABELS || isSpeakerButtonLabel(candidate)) return ""
         if (NON_CALL_UI_PATTERNS.any { hasWordPhrase(plainCandidate, it) }) return ""
         return candidate
     }
@@ -285,7 +280,9 @@ object CallTitleParser {
             if (trimmed.endsWith("%")) return@mapNotNull null
             val p = plain(trimmed)
             if (p.isEmpty()) return@mapNotNull null
-            if (p in TRANSIENT_TITLES_PLAIN || p in CONTROL_BUTTON_LABELS || p in INCOMING || p in ANSWER || p in WAITING || CONTROLS.any { p in it }) return@mapNotNull null
+            if (p in TRANSIENT_TITLES_PLAIN || p in CONTROL_BUTTON_LABELS || p in INCOMING ||
+                p in ANSWER || p in WAITING || CONTROLS.any { p in it } || isSpeakerButtonLabel(trimmed)
+            ) return@mapNotNull null
             if (NON_CALL_UI_PATTERNS.any { hasWordPhrase(p, it) }) return@mapNotNull null
             if (ENDED_PATTERNS.any { hasWordPhrase(p, it) }) return@mapNotNull null
             if (CALL_PATTERNS.any { p == it }) return@mapNotNull null

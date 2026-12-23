@@ -18,9 +18,8 @@ data class CaptureResult(
 )
 
 /**
- * Reliable Android MediaRecorder AAC (.m4a) engine with VOICE_RECOGNITION-first priority
- * (required for Android 10–16 Accessibility concurrent VoIP capture), `isClientSilenced`
- * monitoring, and delayed Auto-Speakerphone management that never locks MODE_IN_COMMUNICATION.
+ * MediaRecorder AAC (.m4a) with VOICE_RECOGNITION-first automatic capture and
+ * `isClientSilenced` monitoring. Routing belongs to the call, not individual segments.
  */
 class AudioCaptureEngine(context: Context) {
 
@@ -35,9 +34,6 @@ class AudioCaptureEngine(context: Context) {
     var activeSourceCode: Int = -1
         private set
 
-    private var speakerToggledByUs: Boolean = false
-    private var usedCommunicationDeviceApi: Boolean = false
-    private var previousSpeakerState: Boolean = false
     private var nonZeroFramesSeen: Boolean = false
 
     val isRunning: Boolean
@@ -93,44 +89,6 @@ class AudioCaptureEngine(context: Context) {
         if (targetFile.exists()) targetFile.delete()
         activeSourceCode = -1
         return Result.failure(lastError ?: IllegalStateException("Không thể khởi tạo micro để ghi âm."))
-    }
-
-    /**
-     * Enables phone speakerphone safely AFTER call audio routing settles (never hijacks initial VoIP setup),
-     * skipping when wired or Bluetooth headphones are connected.
-     * Returns true when speakerphone is active, skipped intentionally, or not requested.
-     */
-    fun enableSpeakerphoneIfNeeded(autoSpeakerphone: Boolean): Boolean {
-        if (!autoSpeakerphone || recorder == null) return true
-        val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        if (isHeadsetOrBluetoothConnected(audioManager)) return true
-        if (isSpeakerphoneActuallyOn(audioManager)) return true
-        if (speakerToggledByUs) return false
-        enableSpeakerphoneSafely(audioManager)
-        return isSpeakerphoneActuallyOn(audioManager)
-    }
-
-    fun isSpeakerphoneActuallyOn(): Boolean {
-        return try {
-            val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            isSpeakerphoneActuallyOn(audioManager)
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun isSpeakerphoneActuallyOn(audioManager: AudioManager): Boolean {
-        return try {
-            val commOn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                audioManager.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-            } else {
-                false
-            }
-            @Suppress("DEPRECATION")
-            commOn || audioManager.isSpeakerphoneOn
-        } catch (_: Exception) {
-            false
-        }
     }
 
     /**
@@ -196,7 +154,6 @@ class AudioCaptureEngine(context: Context) {
                 runCatching { mr.release() }
             }
         }
-        restoreSpeakerphoneSafely()
 
         if (stopFailed || !file.isFile || file.length() < 512L) {
             runCatching { file.delete() }
@@ -228,7 +185,6 @@ class AudioCaptureEngine(context: Context) {
                 runCatching { mr.release() }
             }
         }
-        restoreSpeakerphoneSafely()
     }
 
     private fun createMediaRecorder(): MediaRecorder {
@@ -250,58 +206,6 @@ class AudioCaptureEngine(context: Context) {
         }
     }
 
-    private fun isHeadsetOrBluetoothConnected(audioManager: AudioManager): Boolean {
-        return try {
-            val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            outputs.any { dev -> isHeadsetOrBluetoothDeviceType(dev.type, Build.VERSION.SDK_INT) }
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun enableSpeakerphoneSafely(audioManager: AudioManager) {
-        try {
-            usedCommunicationDeviceApi = false
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val speaker = audioManager.availableCommunicationDevices.firstOrNull {
-                    it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-                }
-                if (speaker != null && audioManager.setCommunicationDevice(speaker)) {
-                    usedCommunicationDeviceApi = true
-                    speakerToggledByUs = true
-                    if (isSpeakerphoneActuallyOn(audioManager)) {
-                        return
-                    }
-                }
-            }
-            @Suppress("DEPRECATION")
-            previousSpeakerState = audioManager.isSpeakerphoneOn
-            @Suppress("DEPRECATION")
-            audioManager.isSpeakerphoneOn = true
-            speakerToggledByUs = true
-        } catch (_: Exception) {
-            speakerToggledByUs = false
-            usedCommunicationDeviceApi = false
-        }
-    }
-
-    private fun restoreSpeakerphoneSafely() {
-        if (!speakerToggledByUs) return
-        val usedCommApi = usedCommunicationDeviceApi
-        speakerToggledByUs = false
-        usedCommunicationDeviceApi = false
-        try {
-            val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            if (usedCommApi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                audioManager.clearCommunicationDevice()
-            } else {
-                @Suppress("DEPRECATION")
-                audioManager.isSpeakerphoneOn = previousSpeakerState
-            }
-        } catch (_: Exception) {
-        }
-    }
-
     private fun probeDurationSeconds(file: File): Double {
         val mmr = runCatching { MediaMetadataRetriever() }.getOrNull() ?: return 0.0
         return try {
@@ -316,6 +220,9 @@ class AudioCaptureEngine(context: Context) {
     }
 
     companion object {
+        // A silenced raw mic must not be the first source tried again on the same call.
+        internal val RECOVERY_SOURCE = AudioSourceOption.AUTO
+
         internal fun buildSourcePriority(option: AudioSourceOption = AudioSourceOption.AUTO): List<Pair<Int, String>> {
             val voiceRec = MediaRecorder.AudioSource.VOICE_RECOGNITION to "Nhận diện giọng nói"
             val unprocessed = MediaRecorder.AudioSource.UNPROCESSED to "Micro thô"
@@ -335,6 +242,9 @@ class AudioCaptureEngine(context: Context) {
         internal fun isHeadsetOrBluetoothDeviceType(type: Int, sdkInt: Int): Boolean {
             if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
                 type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                type == AudioDeviceInfo.TYPE_LINE_ANALOG ||
+                type == AudioDeviceInfo.TYPE_LINE_DIGITAL ||
+                type == AudioDeviceInfo.TYPE_AUX_LINE ||
                 type == AudioDeviceInfo.TYPE_USB_DEVICE ||
                 type == AudioDeviceInfo.TYPE_USB_ACCESSORY
             ) {
@@ -354,7 +264,8 @@ class AudioCaptureEngine(context: Context) {
             }
             return (sdkInt >= Build.VERSION_CODES.P && type == AudioDeviceInfo.TYPE_HEARING_AID) ||
                 (sdkInt >= Build.VERSION_CODES.S && (type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                    type == AudioDeviceInfo.TYPE_BLE_SPEAKER))
+                    type == AudioDeviceInfo.TYPE_BLE_SPEAKER)) ||
+                (sdkInt >= Build.VERSION_CODES.TIRAMISU && type == AudioDeviceInfo.TYPE_BLE_BROADCAST)
         }
     }
 }

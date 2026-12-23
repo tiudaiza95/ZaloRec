@@ -50,6 +50,14 @@ object VoipAudioMonitor {
     private var playbackCallback: AudioManager.AudioPlaybackCallback? = null
     private var recordingCallback: AudioManager.AudioRecordingCallback? = null
 
+    fun isAttached(): Boolean = synchronized(lock) {
+        listeners.current != null || playbackCallback != null || recordingCallback != null
+    }
+
+    fun detachAll(context: Context) {
+        if (isAttached()) MonitorOwner.entries.forEach { detach(context, it) }
+    }
+
     fun attach(
         context: Context,
         owner: MonitorOwner,
@@ -97,11 +105,15 @@ object VoipAudioMonitor {
             if (listeners.current != null) return
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                playbackCallback?.let { runCatching { am.unregisterAudioPlaybackCallback(it) } }
-                playbackCallback = null
+                playbackCallback?.let { callback ->
+                    runCatching { am.unregisterAudioPlaybackCallback(callback) }
+                        .onSuccess { playbackCallback = null }
+                }
             }
-            recordingCallback?.let { runCatching { am.unregisterAudioRecordingCallback(it) } }
-            recordingCallback = null
+            recordingCallback?.let { callback ->
+                runCatching { am.unregisterAudioRecordingCallback(callback) }
+                    .onSuccess { recordingCallback = null }
+            }
         }
     }
 

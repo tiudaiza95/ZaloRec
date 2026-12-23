@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_label">ZaloRec · Bật / Tạm tắt</string>
+    <string name="widget_preview">ZaloRec\nBật / Tạm tắt</string>
+    <string name="widget_description">Tạm tắt ZaloRec hoặc mở Trợ năng để bật lại ghi âm cuộc gọi Zalo.</string>
+    <string name="widget_on">ZaloRec ĐANG BẬT\nChạm để tạm tắt</string>
+    <string name="widget_off">ZaloRec ĐÃ TẮT\nChạm để bật lại</string>
+    <string name="widget_stopping">ZaloRec\nĐang dừng…</string>
+    <string name="widget_check">Kiểm tra Trợ năng\nđể tắt ZaloRec</string>
+    <string name="widget_inactive">ZaloRec\nChạm để tạm tắt</string>
+    <string name="widget_setup">ZaloRec\nBật ghi âm Zalo</string>
+</resources>

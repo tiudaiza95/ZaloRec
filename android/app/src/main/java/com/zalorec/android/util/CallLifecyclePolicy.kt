@@ -68,8 +68,13 @@ object CallLifecyclePolicy {
         bankSafePaused: Boolean
     ): Boolean = hasMic && autoRecord && !accessibilityConnected && !bankSafePaused
 
-    fun shouldDiscardShortSegment(automatic: Boolean, enabled: Boolean, durationSec: Double, minSeconds: Int) =
-        automatic && enabled && durationSec < minSeconds
+    fun canStartRecording(automatic: Boolean, autoRecord: Boolean, bankSafePaused: Boolean) =
+        !bankSafePaused && (!automatic || autoRecord)
+
+    fun shouldDiscardShortSegment(
+        automatic: Boolean, enabled: Boolean, durationSec: Double, minSeconds: Int,
+        bankSafePaused: Boolean = false
+    ) = !bankSafePaused && automatic && enabled && durationSec < minSeconds
 
     fun shouldClearManualStop(signals: CallSignals): Boolean {
         return signals.hasEndedUiSignal || (!signals.hasRealCallEvidence && !signals.inCommMode)

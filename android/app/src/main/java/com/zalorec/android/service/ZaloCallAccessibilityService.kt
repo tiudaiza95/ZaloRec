@@ -6,6 +6,7 @@ import android.app.Notification
 import android.os.PowerManager
 import android.os.SystemClock
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -24,6 +25,9 @@ import com.zalorec.android.model.CallDirection
 import com.zalorec.android.util.CallTitleParser
 import com.zalorec.android.util.OngoingDecision
 import com.zalorec.android.util.PermissionHelper
+import com.zalorec.android.util.ConnectionDecision
+import com.zalorec.android.util.PausePolicy
+import com.zalorec.android.util.PauseSync
 import java.lang.ref.WeakReference
 
 /** Observe only Zalo windows. Show a visible recording indicator for accessibility capture. */
@@ -37,7 +41,6 @@ class ZaloCallAccessibilityService : AccessibilityService() {
     private var startFailed = false
     private var missingStartSince: Long? = null
     private var pendingIncoming = false
-    private var speakerTapAttempted = false
     private val overlay = RecordingOverlay<TextView> { view ->
         val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         try {
@@ -72,14 +75,27 @@ class ZaloCallAccessibilityService : AccessibilityService() {
         activeInstanceRef = WeakReference(this)
         DiagnosticLog.init(filesDir)
         DiagnosticLog.event(LogEvent.accessibilityOn)
-        AppSettings(this).bankSafePaused = false
-        ZaloRecTileService.requestRefresh(this)
+        val settings = AppSettings(this)
+        when (PausePolicy.onBind(settings.bankSafePaused, settings.disabledConfirmed,
+                PermissionHelper.isServiceListed(this))) {
+            ConnectionDecision.DISABLE -> {
+                performDisableForBanking()
+                PauseSync.changed(this)
+                return
+            }
+            ConnectionDecision.RESUME -> {
+                settings.resumeAfterEnable()
+                DiagnosticLog.event(LogEvent.bankResume)
+            }
+            ConnectionDecision.ACCEPT -> Unit
+        }
         restoreStandby = restoreStandby || RecordingSessionController.isStandbyActiveNow()
         RecordingSessionController.setAccessibilityConnected(true)
         if (!RecordingSessionController.isRecordingNow()) CallRecordingService.stopStandby(this)
         VoipAudioMonitor.attach(this, VoipAudioMonitor.MonitorOwner.ACCESSIBILITY) {
             inspect(Sample.audio, snapshot = it)
         }
+        PauseSync.changed(this)
         inspect(Sample.event)
     }
 
@@ -97,7 +113,7 @@ class ZaloCallAccessibilityService : AccessibilityService() {
         source: Sample, event: AccessibilityEvent? = null,
         snapshot: VoipAudioMonitor.AudioCallSnapshot? = null
     ) {
-        if (activeInstanceRef?.get() !== this) return
+        if (activeInstanceRef?.get() !== this || AppSettings(this).bankSafePaused) return
         val recording = RecordingSessionController.isAutomaticNow()
         if (!AppSettings(this).autoRecordZalo || !PermissionHelper.hasMicPermission(this)) {
             if (recording) stopAutoRecording(if (!PermissionHelper.hasMicPermission(this))
@@ -182,8 +198,20 @@ class ZaloCallAccessibilityService : AccessibilityService() {
         }
     }
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        disconnect()
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
+        disconnect()
+        super.onDestroy()
+    }
+
+    private fun disconnect() {
         handler.removeCallbacksAndMessages(null)
+        watchdogQueued = false
+        cancelPendingStart()
         removeOverlaySafely()
         if (activeInstanceRef?.get() === this) {
             isServiceConnected = false
@@ -191,25 +219,31 @@ class ZaloCallAccessibilityService : AccessibilityService() {
             DiagnosticLog.event(LogEvent.accessibilityOff)
             VoipAudioMonitor.detach(this, VoipAudioMonitor.MonitorOwner.ACCESSIBILITY)
             RecordingSessionController.setAccessibilityConnected(false)
+            // A user turning the switch off in Settings must not start a new
+            // fallback detector. A transient service loss can still use standby.
+            val settings = AppSettings(this)
+            if (!settings.bankSafePaused && PermissionHelper.isServiceListed(this) == false) {
+                PermissionHelper.pauseForBanking(this)
+                return
+            }
             if (RecordingSessionController.isAutomaticNow() && !RecordingSessionController.ownedByService()) {
                 stopAutoRecording(StopReason.disconnected)
             }
-            if (restoreStandby && !AppSettings(this).bankSafePaused && !RecordingSessionController.isRecordingNow()) {
-                CallRecordingService.startStandby(applicationContext)
-            }
-            ZaloRecTileService.requestRefresh(applicationContext)
+            if (!settings.bankSafePaused) PauseSync.afterDisconnect(this, restoreStandby)
+            RecordingSessionController.releaseWakeLockSafely()
+            PauseSync.changed(this)
         }
-        RecordingSessionController.releaseWakeLockSafely()
-        super.onDestroy()
     }
 
     private fun performDisableForBanking() {
         val action = Runnable {
             restoreStandby = false
+            handler.removeCallbacksAndMessages(null)
+            watchdogQueued = false
             cancelPendingStart()
             tracker.reset()
             removeOverlaySafely()
-            DiagnosticLog.event(LogEvent.bankPause)
+            VoipAudioMonitor.detach(this, VoipAudioMonitor.MonitorOwner.ACCESSIBILITY)
             runCatching { disableSelf() }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) action.run()
@@ -244,9 +278,9 @@ class ZaloCallAccessibilityService : AccessibilityService() {
     }
 
     private fun startAutoRecordingNow() {
+        if (AppSettings(this).bankSafePaused) return
         val caller = tracker.caller.ifBlank { "Cuộc gọi Zalo" }
         val type = tracker.type
-        speakerTapAttempted = false
         overlay.start()
         showOverlaySafely(0L, false)
         if (!overlay.attached && !PermissionHelper.hasNotificationPermission(this)) {
@@ -279,11 +313,7 @@ class ZaloCallAccessibilityService : AccessibilityService() {
                 CallRecordingService.cancelNotification(this, CallRecordingService.NOTIF_ID_RECORDING)
             } else {
                 CallRecordingService.postOrUpdateOngoingNotification(this, state)
-                showOverlaySafely(state.elapsedSec, state.osSilencedWarning, state.refreshOverlay)
-                if (state.needsSpeakerUiTap && !speakerTapAttempted) {
-                    speakerTapAttempted = true
-                    runCatching { tryTapZaloSpeakerButton() }
-                }
+                showOverlaySafely(state.elapsedSec, state.osSilencedWarning, state.refreshOverlay, state.speakerHint)
                 if (!overlay.attached && !PermissionHelper.hasNotificationPermission(this)) {
                     startFailed = true
                     stopAutoRecording(StopReason.disconnected)
@@ -295,7 +325,6 @@ class ZaloCallAccessibilityService : AccessibilityService() {
 
     private fun stopAutoRecording(reason: StopReason) {
         cancelPendingStart()
-        speakerTapAttempted = false
         tracker.reset()
         removeOverlaySafely()
         if (!RecordingSessionController.isAutomaticNow()) return
@@ -308,8 +337,10 @@ class ZaloCallAccessibilityService : AccessibilityService() {
         if (saved != null) CallRecordingService.postRecordingSavedNotification(this, saved)
     }
 
-    private fun showOverlaySafely(elapsedSec: Long, isSilenced: Boolean, refresh: Boolean = false) {
-        if (!isServiceConnected) return
+    private fun showOverlaySafely(
+        elapsedSec: Long, isSilenced: Boolean, refresh: Boolean = false, speakerHint: Boolean = false
+    ) {
+        if (!isServiceConnected || AppSettings(this).bankSafePaused) return
         try {
             val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
             val density = resources.displayMetrics.density
@@ -341,10 +372,10 @@ class ZaloCallAccessibilityService : AccessibilityService() {
                 }
             } ?: return
             val timer = CallTitleParser.formatDuration(elapsedSec.toDouble())
-            tv.text = if (isSilenced) {
-                "● Ghi $timer ⚠ Loa ngoài"
-            } else {
-                "● Ghi Zalo $timer"
+            tv.text = when {
+                isSilenced -> "● Ghi $timer ⚠ Micro bị chặn"
+                speakerHint -> "● Ghi $timer • Hãy bật loa ngoài"
+                else -> "● Ghi Zalo $timer"
             }
         } catch (_: Exception) {
             removeOverlaySafely()
@@ -355,51 +386,6 @@ class ZaloCallAccessibilityService : AccessibilityService() {
     private fun removeOverlaySafely() {
         if (Looper.myLooper() == Looper.getMainLooper()) overlay.stop()
         else handler.post { overlay.stop() }
-    }
-
-    private fun tryTapZaloSpeakerButton() {
-        if (!isServiceConnected || !RecordingSessionController.isAutomaticNow() ||
-            !AppSettings(this).autoSpeakerphone
-        ) return
-        val roots = linkedMapOf<Int, AccessibilityNodeInfo>()
-        fun add(root: AccessibilityNodeInfo?) {
-            if (root != null && CallTitleParser.isZaloPackage(root.packageName?.toString().orEmpty())) {
-                roots.putIfAbsent(root.windowId, root)
-            }
-        }
-        runCatching { add(rootInActiveWindow) }
-        runCatching { windows.forEach { add(it.root) } }
-        for (root in roots.values) {
-            if (!root.refresh()) continue
-            val queue = ArrayDeque<AccessibilityNodeInfo>()
-            queue.add(root)
-            var budget = MAX_NODES
-            while (queue.isNotEmpty() && budget-- > 0) {
-                val node = queue.removeFirst()
-                if (node.isVisibleToUser &&
-                    (CallTitleParser.isSpeakerButtonLabel(node.text?.toString()) ||
-                        CallTitleParser.isSpeakerButtonLabel(node.contentDescription?.toString()))
-                ) {
-                    var target: AccessibilityNodeInfo? = node
-                    var hops = 0
-                    while (target != null && !target.isClickable && hops < 3) {
-                        target = target.parent
-                        hops++
-                    }
-                    if (target != null && target.isClickable) {
-                        if (!target.isSelected && !target.isChecked && !node.isSelected && !node.isChecked) {
-                            if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                                DiagnosticLog.event(LogEvent.speakerUiTap)
-                            }
-                        }
-                        return
-                    }
-                }
-                for (i in 0 until minOf(node.childCount, budget - queue.size)) {
-                    node.getChild(i)?.let { queue.addLast(it) }
-                }
-            }
-        }
     }
 
     private fun scanWindows(event: AccessibilityEvent?, comm: Boolean): CallDetectionResult? {

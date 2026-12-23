@@ -5,12 +5,37 @@ import android.media.MediaRecorder
 import android.os.Build
 import com.zalorec.android.audio.AudioCaptureEngine
 import com.zalorec.android.model.AudioSourceOption
+import com.zalorec.android.util.SilenceRecovery
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AudioPolicyTest {
+
+    @Test
+    fun rawSourceSilencedForTwoInteractiveSecondsRetriesVoiceRecognitionOnce() {
+        val voice = MediaRecorder.AudioSource.VOICE_RECOGNITION
+        val mic = MediaRecorder.AudioSource.MIC
+        val voip = MediaRecorder.AudioSource.VOICE_COMMUNICATION
+        val raw = MediaRecorder.AudioSource.UNPROCESSED
+        fun order(option: AudioSourceOption) = AudioCaptureEngine.buildSourcePriority(option).map { it.first }
+        assertEquals(listOf(raw, voice, mic, voip), order(AudioSourceOption.UNPROCESSED))
+        val recovery = SilenceRecovery(true)
+        assertTrue(recovery.update(0L, true, true).logSilence)
+        assertFalse(recovery.beginRetry(1_999L, true, true))
+        assertTrue(recovery.beginRetry(2_000L, true, true))
+        assertEquals(listOf(voice, mic, voip), order(AudioCaptureEngine.RECOVERY_SOURCE))
+        recovery.update(2_500L, true, true)
+        assertFalse(recovery.beginRetry(4_500L, true, true))
+        assertTrue(recovery.hadWarning)
+    }
+
+    @Test
+    fun bleBroadcastCountsAsBluetoothStartingWithApi33() {
+        assertFalse(AudioCaptureEngine.isBluetoothDeviceType(AudioDeviceInfo.TYPE_BLE_BROADCAST, 32))
+        assertTrue(AudioCaptureEngine.isBluetoothDeviceType(AudioDeviceInfo.TYPE_BLE_BROADCAST, 33))
+    }
 
     @Test
     fun doesNotForceSpeakerOverHearingAidsOrUsbAudio() {

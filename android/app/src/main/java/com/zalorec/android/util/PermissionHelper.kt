@@ -16,8 +16,8 @@ import com.zalorec.android.service.CallRecordingService
 import com.zalorec.android.service.DiagnosticLog
 import com.zalorec.android.service.LogEvent
 import com.zalorec.android.service.RecordingSessionController
+import com.zalorec.android.service.VoipAudioMonitor
 import com.zalorec.android.service.ZaloCallAccessibilityService
-import com.zalorec.android.service.ZaloRecTileService
 
 object PermissionHelper {
 
@@ -36,17 +36,33 @@ object PermissionHelper {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    fun isAccessibilityEnabled(context: Context): Boolean {
-        if (ZaloCallAccessibilityService.isServiceConnected) return true
-        val expected = ComponentName(context, ZaloCallAccessibilityService::class.java).flattenToString()
-        val shortName = "${context.packageName}/.${ZaloCallAccessibilityService::class.java.simpleName}"
+    fun isAccessibilityEnabled(context: Context): Boolean =
+        ZaloCallAccessibilityService.isServiceConnected || isServiceListed(context) == true
+
+    // Do not substitute the last connection callback for the actual system setting.
+    // unflattenFromString handles both package/.service.Name and package/package.service.Name.
+    fun isServiceListed(context: Context): Boolean? = runCatching {
+        val expected = ComponentName(context, ZaloCallAccessibilityService::class.java)
         val enabled = Settings.Secure.getString(
             context.contentResolver,
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ).orEmpty()
-        return enabled.split(':').any { entry ->
-            entry.equals(expected, ignoreCase = true) || entry.equals(shortName, ignoreCase = true)
-        }
+        enabled.split(':').any { ComponentName.unflattenFromString(it) == expected }
+    }.getOrNull()
+
+    fun pauseMode(context: Context): PauseMode {
+        val settings = AppSettings(context)
+        return PausePolicy.resolve(
+            paused = settings.bankSafePaused,
+            listed = isServiceListed(context),
+            connected = ZaloCallAccessibilityService.isServiceConnected,
+            busy = CallRecordingService.isServiceRunning || RecordingSessionController.hasCaptureResources() ||
+                VoipAudioMonitor.isAttached() || PauseSync.pauseSaveFailed ||
+                (settings.bankSafePaused && CallRecordingService.hasRecorderNotifications(context)),
+            hasMic = hasMicPermission(context),
+            auto = settings.autoRecordZalo,
+            waiting = PauseSync.waiting
+        )
     }
 
     fun isIgnoringBatteryOptimizations(context: Context): Boolean {
@@ -79,26 +95,38 @@ object PermissionHelper {
     }
 
     fun pauseForBanking(context: Context) {
-        val appCtx = context.applicationContext
-        AppSettings(appCtx).bankSafePaused = true
-        if (RecordingSessionController.isRecordingNow()) {
-            CallRecordingService.stopActiveRecording(appCtx)
+        val app = context.applicationContext
+        // All entry points run on the main looper. Latch before saving, so no callback,
+        // pending start or teardown can reopen the mic or promote standby.
+        val persisted = AppSettings(app).beginBankPause()
+        PauseSync.beginShutdown(persisted)
+        DiagnosticLog.init(app.filesDir)
+        DiagnosticLog.event(LogEvent.bankPause)
+        RecordingSessionController.setOnTickCallback(null)
+        runCatching { RecordingSessionController.stopAndSave() }.onFailure {
+            DiagnosticLog.event(LogEvent.saveErr)
+            RecordingSessionController.postErrorNotice("Không thể xác nhận đã lưu bản ghi.")
         }
-        CallRecordingService.stopStandby(appCtx)
+        RecordingSessionController.releaseWakeLockSafely()
         ZaloCallAccessibilityService.disableForBanking()
-        ZaloRecTileService.requestRefresh(appCtx)
+        CallRecordingService.shutdownForBanking(app)
+        VoipAudioMonitor.detachAll(app)
+        if (!persisted) {
+            android.widget.Toast.makeText(app, "Không lưu được chế độ tạm tắt. Hãy kiểm tra bộ nhớ.",
+                android.widget.Toast.LENGTH_LONG).show()
+        }
+        PauseSync.changed(app)
     }
 
     fun resumeFromBanking(context: Context) {
-        val appCtx = context.applicationContext
-        val settings = AppSettings(appCtx)
-        settings.bankSafePaused = false
-        settings.autoRecordZalo = true
-        DiagnosticLog.event(LogEvent.bankResume)
-        ZaloRecTileService.requestRefresh(appCtx)
-        if (!isAccessibilityEnabled(appCtx)) {
-            openAccessibilitySettings(appCtx)
+        val settings = AppSettings(context)
+        when (pauseMode(context)) {
+            PauseMode.OFF -> settings.confirmDisabled()
+            PauseMode.SETUP -> settings.autoRecordZalo = true
+            else -> return
         }
+        // Only an actual enable in system Settings can end the pause.
+        openAccessibilitySettings(context)
     }
 
     fun openAppDetailsSettings(context: Context) {

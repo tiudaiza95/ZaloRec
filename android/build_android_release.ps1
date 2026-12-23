@@ -134,7 +134,7 @@ $versionObj = [ordered]@{
     version_code = $versionCode
     apk_url      = "https://github.com/tiudaiza95/ZaloRec/releases/download/android-v$versionName/ZaloRec-Android-$versionName.apk"
     apk_sha256   = $sha256
-    notes        = "ZaloRec v$versionName. Thêm nút 1 chạm Tạm tắt dùng Ngân hàng / VNeID (và ô Bật/Tắt nhanh trên thanh kéo xuống), cải thiện tự bật loa ngoài và thêm tùy chọn nguồn thu Micro thô cho Samsung Android 16."
+    notes        = "ZaloRec v$versionName. Tạm tắt từ màn hình chính, ô nhanh hoặc widget trước khi dùng Ngân hàng, VNeID, MoMo. Giữ cả bản ghi ngắn khi tạm tắt. Chỉ báo đã tắt sau khi kiểm tra. Cải thiện xử lý loa ngoài và micro bị tắt tiếng."
     force_update = $false
 }
 $jsonOut = ($versionObj | ConvertTo-Json -Depth 4).Replace("`r`n", "`n")

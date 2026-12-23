@@ -17,7 +17,6 @@
     <color name="status_warn_bg">#FEF3C7</color>
     <color name="status_warn_fg">#92400E</color>
 
-    <color name="status_rec_red">#DC2626</color>
     <color name="status_rec_red_dark">#B91C1C</color>
     <color name="status_rec_soft">#FEE2E2</color>
 

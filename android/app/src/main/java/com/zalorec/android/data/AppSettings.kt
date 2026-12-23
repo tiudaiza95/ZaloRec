@@ -44,9 +44,29 @@ class AppSettings(context: Context) {
         get() = prefs.getLong(KEY_LAST_UPDATE_CHECK_MS, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_MS, value.coerceAtLeast(0L)).apply()
 
-    var bankSafePaused: Boolean
+    val bankSafePaused: Boolean
         get() = prefs.getBoolean(KEY_BANK_SAFE_PAUSED, false)
-        set(value) = prefs.edit().putBoolean(KEY_BANK_SAFE_PAUSED, value).apply()
+
+    // A late bind while disableSelf is in flight is not a user re-enable.
+    val disabledConfirmed: Boolean
+        get() = prefs.getBoolean(KEY_DISABLED_CONFIRMED, false)
+
+    fun beginBankPause(): Boolean = prefs.edit()
+        .putBoolean(KEY_BANK_SAFE_PAUSED, true)
+        .putBoolean(KEY_DISABLED_CONFIRMED, false)
+        .commit()
+
+    fun confirmDisabled() {
+        if (bankSafePaused && !disabledConfirmed) {
+            prefs.edit().putBoolean(KEY_DISABLED_CONFIRMED, true).apply()
+        }
+    }
+
+    fun resumeAfterEnable() {
+        prefs.edit().putBoolean(KEY_BANK_SAFE_PAUSED, false)
+            .putBoolean(KEY_DISABLED_CONFIRMED, false)
+            .putBoolean(KEY_AUTO_RECORD, true).apply()
+    }
 
     var audioSource: AudioSourceOption
         get() = AudioSourceOption.fromWire(prefs.getString(KEY_AUDIO_SOURCE, null))
@@ -62,6 +82,7 @@ class AppSettings(context: Context) {
         private const val KEY_RETENTION_DAYS = "retention_days"
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
         private const val KEY_BANK_SAFE_PAUSED = "bank_safe_paused"
+        private const val KEY_DISABLED_CONFIRMED = "bank_safe_disabled_confirmed"
         private const val KEY_AUDIO_SOURCE = "audio_source_option"
     }
 }

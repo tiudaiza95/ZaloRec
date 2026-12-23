@@ -11,9 +11,9 @@ import android.os.VibratorManager
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import com.zalorec.android.audio.AudioCaptureEngine
+import com.zalorec.android.audio.CallSpeakerphone
 import com.zalorec.android.data.AppSettings
 import com.zalorec.android.data.RecordingRepository
-import com.zalorec.android.model.AudioSourceOption
 import com.zalorec.android.model.CallDirection
 import com.zalorec.android.model.CallType
 import com.zalorec.android.model.RecordingItem
@@ -37,7 +37,7 @@ data class RecordingUiState(
     val osSilencedWarning: Boolean = false,
     val bluetoothWarning: Boolean = false,
     val refreshOverlay: Boolean = false,
-    val needsSpeakerUiTap: Boolean = false,
+    val speakerHint: Boolean = false,
     val lastSavedItem: RecordingItem? = null,
     val lastSavedNotice: String = "",
     val errorNotice: String = ""
@@ -87,8 +87,7 @@ object RecordingSessionController {
     private var activeDirection: CallDirection? = null
     private var hasCallEvidence = false
     private var silentWarningTriggered: Boolean = false
-    private var speakerphoneTriggeredForSession: Boolean = false
-    private var pendingSpeakerUiTap: Boolean = false
+    private var speakerphone: CallSpeakerphone? = null
     private var tickCallback: ((RecordingUiState) -> Unit)? = null
 
     private val tickerRunnable = object : Runnable {
@@ -106,7 +105,6 @@ object RecordingSessionController {
             }
             var snapshot: RecordingUiState?
             var needsReacquire = false
-            var ctxForSpeaker: Context? = null
 
             synchronized(lock) {
                 val eng = engine
@@ -114,13 +112,8 @@ object RecordingSessionController {
                 if (eng == null || !eng.isRunning || ctx == null) {
                     snapshot = null
                 } else {
-                    val elapsedMs = android.os.SystemClock.elapsedRealtime() - elapsedStartMs
-                    val elapsed = elapsedMs / 1000L
-                    // Delay speakerphone 1.5s after connect so Zalo initializes VoIP audio cleanly
-                    if (isAutomaticSession && !speakerphoneTriggeredForSession && elapsedMs >= 1500L) {
-                        speakerphoneTriggeredForSession = true
-                        ctxForSpeaker = ctx
-                    }
+                    val nowMs = android.os.SystemClock.elapsedRealtime()
+                    val elapsed = (nowMs - elapsedStartMs) / 1000L
 
                     val amp = eng.pollAmplitudePercent()
                     if (amp == 0) {
@@ -140,9 +133,6 @@ object RecordingSessionController {
                         if (screenOn) LogEvent.osSilenced else LogEvent.osSilencedScreenOff)
                     needsReacquire = sample.retryDue && isAutomaticSession && hasCallEvidence
 
-                    val triggerSpeakerTap = pendingSpeakerUiTap
-                    pendingSpeakerUiTap = false
-
                     snapshot = RecordingUiState(
                         isStandbyActive = standbyFlag,
                         isRecording = true,
@@ -154,21 +144,10 @@ object RecordingSessionController {
                         silentWarning = silentWarningTriggered || sample.warning,
                         osSilencedWarning = sample.warning,
                         refreshOverlay = sample.refreshOverlay,
-                        needsSpeakerUiTap = triggerSpeakerTap,
+                        speakerHint = speakerphone?.update(nowMs, hasCallEvidence) == true,
                         bluetoothWarning = eng.isBluetoothOutputConnected()
                     )
                     publish(snapshot)
-                }
-            }
-
-            ctxForSpeaker?.let { ctx ->
-                val settings = AppSettings(ctx)
-                val speakerOk = engine?.enableSpeakerphoneIfNeeded(settings.autoSpeakerphone) ?: true
-                if (settings.autoSpeakerphone) {
-                    DiagnosticLog.event(if (speakerOk) LogEvent.speakerApiOk else LogEvent.speakerApiFail)
-                    if (!speakerOk) {
-                        synchronized(lock) { pendingSpeakerUiTap = true }
-                    }
                 }
             }
 
@@ -180,7 +159,7 @@ object RecordingSessionController {
 
             if (snapshot != null) {
                 tickCallback?.invoke(snapshot!!)
-                mainHandler.postDelayed(this, 250L)
+                if (isRecordingNow()) mainHandler.postDelayed(this, 250L)
             }
         }
     }
@@ -190,6 +169,10 @@ object RecordingSessionController {
     fun isAutomaticNow(): Boolean = synchronized(lock) { engine?.isRunning == true && isAutomaticSession }
 
     fun isStandbyActiveNow(): Boolean = synchronized(lock) { standbyFlag }
+
+    fun hasCaptureResources(): Boolean = synchronized(lock) {
+        engine != null || standbyFlag || wakeLock?.isHeld == true || tickCallback != null
+    }
 
     fun currentFile(): File? = synchronized(lock) { activeFile }
 
@@ -262,6 +245,9 @@ object RecordingSessionController {
     ): Result<String> {
         val ctx = context.applicationContext
         val settings = AppSettings(ctx)
+        if (!CallLifecyclePolicy.canStartRecording(automatic, settings.autoRecordZalo, settings.bankSafePaused)) {
+            return Result.failure(IllegalStateException("Đã tạm tắt ghi âm."))
+        }
         val repo = RecordingRepository.defaultFor(ctx)
 
         synchronized(lock) {
@@ -305,8 +291,7 @@ object RecordingSessionController {
             activeDirection = if (automatic) direction else CallDirection.MANUAL
             hasCallEvidence = automatic
             silentWarningTriggered = false
-            speakerphoneTriggeredForSession = false
-            pendingSpeakerUiTap = false
+            speakerphone = if (automatic) CallSpeakerphone.forCall(ctx, elapsedStartMs) else null
 
             if (settings.vibrateFeedback) {
                 vibrateShort(ctx)
@@ -350,7 +335,8 @@ object RecordingSessionController {
 
         synchronized(lock) {
             val oldEng = engine ?: return
-            if (!oldEng.isRunning || !isAutomaticSession || !hasCallEvidence) return
+            if (!oldEng.isRunning || !isAutomaticSession || !hasCallEvidence ||
+                settings.bankSafePaused || !settings.autoRecordZalo || !PermissionHelper.hasMicPermission(ctx)) return
             preservedDirection = activeDirection
             preservedWarning = recovery.hadWarning
             val silenced = oldEng.isClientSilencedByOs()
@@ -364,7 +350,7 @@ object RecordingSessionController {
             val prevFile = activeFile
             val nowMs = System.currentTimeMillis()
 
-            DiagnosticLog.event(LogEvent.reacquire)
+            val previousSource = oldEng.activeSourceCode
             val action = CallLifecyclePolicy.decideReacquireAction(oldEng.hasCapturedNonZeroAudio)
             if (action == ReacquireAction.PRESERVE_SEGMENT_AND_RESTART) {
                 val stopped = oldEng.stop()
@@ -384,18 +370,19 @@ object RecordingSessionController {
             val restartMs = System.currentTimeMillis()
             val newFile = repo.uniqueAudioFile(CallTitleParser.recordingName(caller, true, segmentNumber), restartMs, "m4a")
             val fresh = AudioCaptureEngine(ctx)
-            val res = fresh.start(newFile, AudioSourceOption.AUTO)
+            val res = fresh.start(newFile, AudioCaptureEngine.RECOVERY_SOURCE)
+            DiagnosticLog.reacquire(previousSource, fresh.activeSourceCode)
             DiagnosticLog.event(if (res.isSuccess) LogEvent.startOk else LogEvent.startErr)
             if (res.isSuccess) {
-                DiagnosticLog.startSource(fresh.activeSourceCode)
                 engine = fresh
                 activeFile = newFile
                 startedAtMs = restartMs
                 elapsedStartMs = android.os.SystemClock.elapsedRealtime()
                 zeroMeterTicks = 0
                 silentWarningTriggered = false
-                fresh.enableSpeakerphoneIfNeeded(settings.autoSpeakerphone)
             } else {
+                speakerphone?.close()
+                speakerphone = null
                 engine = null
                 activeFile = null
                 mainHandler.removeCallbacks(tickerRunnable)
@@ -472,7 +459,6 @@ object RecordingSessionController {
     fun stopAndSave(): RecordingItem? {
         val ctx = appContext ?: return null
         val settings = AppSettings(ctx)
-        val repo = RecordingRepository.defaultFor(ctx)
 
         val captureResult: com.zalorec.android.audio.CaptureResult?
         val wasAuto: Boolean
@@ -503,7 +489,8 @@ object RecordingSessionController {
             hadOsSilence = recovery.hadWarning
             keepStandby = standbyFlag
             activeFile = null
-            pendingSpeakerUiTap = false
+            speakerphone?.close()
+            speakerphone = null
             captureResult = try {
                 eng.stop()
             } finally {
@@ -530,7 +517,7 @@ object RecordingSessionController {
         }
 
         if (CallLifecyclePolicy.shouldDiscardShortSegment(wasAuto, settings.ignoreShortCalls,
-                captureResult.durationSec, settings.minCallSeconds)) {
+                captureResult.durationSec, settings.minCallSeconds, settings.bankSafePaused)) {
             DiagnosticLog.event(LogEvent.discardedShort)
             runCatching { captureResult.file.delete() }
             publish(
@@ -545,6 +532,7 @@ object RecordingSessionController {
         }
 
         val item = try {
+            val repo = RecordingRepository.defaultFor(ctx)
             repo.saveNewRecordingMetadata(
                 audioFile = repo.finalizeAudioName(captureResult.file, finalCaller, startMs),
                 callerName = finalCaller,
@@ -566,7 +554,7 @@ object RecordingSessionController {
         DiagnosticLog.saved(item.durationSec)
         if (settings.retentionDays > 0) {
             val days = settings.retentionDays
-            cleanupExecutor.execute { runCatching { repo.cleanupExpired(days) } }
+            cleanupExecutor.execute { runCatching { RecordingRepository.defaultFor(ctx).cleanupExpired(days) } }
         }
 
         val notice = if (item.silentWarning) {
@@ -614,14 +602,9 @@ object RecordingSessionController {
     }
 
     private fun releaseWakeLockLocked() {
-        try {
-            if (wakeLock?.isHeld == true) {
-                wakeLock?.release()
-            }
-        } catch (_: Exception) {
-        } finally {
-            wakeLock = null
-        }
+        val held = wakeLock ?: return
+        runCatching { if (held.isHeld) held.release() }
+        if (!held.isHeld) wakeLock = null
     }
 
     private fun vibrateShort(context: Context) {

@@ -1,20 +1,15 @@
 package com.zalorec.android.ui
 
+import android.content.res.ColorStateList
 import android.os.Bundle
-import android.os.Build
-import androidx.core.view.isVisible
-import com.zalorec.android.service.ZaloCallAccessibilityService
-import com.zalorec.android.util.CallLifecyclePolicy
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.Dispatchers
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import com.zalorec.android.R
 import com.zalorec.android.data.AppSettings
 import com.zalorec.android.data.RecordingRepository
@@ -25,8 +20,12 @@ import com.zalorec.android.service.CallRecordingService
 import com.zalorec.android.service.RecordingSessionController
 import com.zalorec.android.service.RecordingUiState
 import com.zalorec.android.util.CallTitleParser
+import com.zalorec.android.util.PauseMode
 import com.zalorec.android.util.PermissionHelper
 import com.zalorec.android.util.ShareHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class HomeFragment : Fragment() {
 
@@ -36,7 +35,8 @@ class HomeFragment : Fragment() {
     private lateinit var settings: AppSettings
     private lateinit var repo: RecordingRepository
     private var recentJob: kotlinx.coroutines.Job? = null
-    private var suppressSwitchEvents = false
+    private var displayedStatus: HomeStatus? = null
+    private var displayedRecording: Boolean? = null
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -53,62 +53,20 @@ class HomeFragment : Fragment() {
         settings = AppSettings(ctx)
         repo = RecordingRepository.defaultFor(ctx)
 
-        syncSwitches()
-
-        binding.switchHomeAuto.setOnCheckedChangeListener { _, isChecked ->
-            if (suppressSwitchEvents) return@setOnCheckedChangeListener
-            settings.autoRecordZalo = isChecked
-            if (isChecked) {
-                settings.bankSafePaused = false
-                if (!PermissionHelper.hasMicPermission(ctx)) {
-                    (activity as? MainActivity)?.requestCorePermissions()
-                } else {
-                    (activity as? MainActivity)?.ensureStandbyIfReady()
-                }
-            } else {
-                CallRecordingService.stopStandby(ctx)
-            }
-            refreshPermissionCard()
-            RecordingSessionController.state.value?.let(::renderRecorderState)
-        }
-
-        binding.switchHomeSpeaker.setOnCheckedChangeListener { _, isChecked ->
-            if (suppressSwitchEvents) return@setOnCheckedChangeListener
-            settings.autoSpeakerphone = isChecked
-        }
-
-        binding.btnFixMic.setOnClickListener {
-            (activity as? MainActivity)?.requestCorePermissions()
-        }
-        binding.btnFixAccessibility.setOnClickListener {
-            if (settings.bankSafePaused) {
-                PermissionHelper.resumeFromBanking(ctx)
-                Toast.makeText(ctx, "Chọn ZaloRec rồi gạt Bật để ghi âm lại", Toast.LENGTH_LONG).show()
-            } else {
-                PermissionHelper.openAccessibilitySettings(ctx)
-            }
-        }
-        binding.btnBankPause.setOnClickListener {
-            PermissionHelper.pauseForBanking(ctx)
-            Toast.makeText(ctx, "Đã tắt ZaloRec — An toàn mở Ngân hàng & VNeID", Toast.LENGTH_LONG).show()
-            refreshAll()
-            view.postDelayed({ refreshAll() }, 350L)
-        }
-        binding.btnFixBattery.setOnClickListener {
-            PermissionHelper.openBatterySettings(ctx)
-        }
-        binding.btnAppDetails.setOnClickListener {
-            PermissionHelper.openAppDetailsSettings(ctx)
-        }
-
+        refreshStatus()
+        binding.btnToggle.setOnClickListener { displayedStatus?.primary?.let(::performAction) }
+        binding.btnFixPermission.setOnClickListener { displayedStatus?.secondary?.let(::performAction) }
         binding.btnMainRecord.setOnClickListener {
-            if (RecordingSessionController.isRecordingNow()) {
+            // Never interpret an outdated Stop button as a request to start a new session.
+            refreshStatus()
+            if (displayedStatus?.showRecorder != true || settings.bankSafePaused) return@setOnClickListener
+            val recording = RecordingSessionController.isRecordingNow()
+            if (recording != displayedRecording) return@setOnClickListener
+            if (recording) {
                 CallRecordingService.stopActiveRecording(ctx)
+            } else if (!PermissionHelper.hasMicPermission(ctx)) {
+                (activity as? MainActivity)?.requestCorePermissions()
             } else {
-                if (!PermissionHelper.hasMicPermission(ctx)) {
-                    (activity as? MainActivity)?.requestCorePermissions()
-                    return@setOnClickListener
-                }
                 CallRecordingService.startRecordingService(
                     context = ctx,
                     automatic = false,
@@ -119,8 +77,9 @@ class HomeFragment : Fragment() {
         }
 
         RecordingSessionController.state.observe(viewLifecycleOwner) { ui ->
+            // The 250 ms meter tick only needs to update recording information.
+            if (!ui.isRecording || displayedRecording != ui.isRecording) refreshStatus()
             renderRecorderState(ui)
-            if (!ui.isRecording) refreshPermissionCard()
             val notice = listOf(ui.lastSavedNotice, ui.errorNotice).filter { it.isNotBlank() }.joinToString(" ")
             if (notice.isNotBlank()) {
                 Toast.makeText(ctx, notice, Toast.LENGTH_LONG).show()
@@ -137,122 +96,86 @@ class HomeFragment : Fragment() {
 
     fun refreshAll() {
         if (!isAdded || _binding == null) return
-        syncSwitches()
-        refreshPermissionCard()
+        refreshStatus()
         RecordingSessionController.state.value?.let(::renderRecorderState)
         refreshRecentList()
     }
 
-    private fun syncSwitches() {
-        suppressSwitchEvents = true
-        binding.switchHomeAuto.isChecked = settings.autoRecordZalo
-        binding.switchHomeSpeaker.isChecked = settings.autoSpeakerphone
-        suppressSwitchEvents = false
+    private fun performAction(action: HomeAction) {
+        // Recheck after a change from the system settings, widget or tile.
+        refreshStatus()
+        if (displayedStatus?.accepts(action) != true) return
+        val ctx = requireContext()
+        when (action) {
+            HomeAction.PAUSE -> PermissionHelper.pauseForBanking(ctx)
+            HomeAction.RESUME, HomeAction.ENABLE -> PermissionHelper.resumeFromBanking(ctx)
+            HomeAction.ACCESSIBILITY -> PermissionHelper.openAccessibilitySettings(ctx)
+            HomeAction.MICROPHONE, HomeAction.NOTIFICATIONS -> (activity as? MainActivity)?.requestCorePermissions()
+            HomeAction.WAIT -> return
+        }
+        refreshStatus()
     }
 
-    private fun refreshPermissionCard() {
+    fun refreshStatus() {
         if (!isAdded || _binding == null) return
         val ctx = requireContext()
-        val hasMic = PermissionHelper.hasMicPermission(ctx)
-        val hasNotif = PermissionHelper.hasNotificationPermission(ctx)
-        val connected = ZaloCallAccessibilityService.isServiceConnected
-        val hasAcc = PermissionHelper.isAccessibilityEnabled(ctx)
-        val bankPaused = settings.bankSafePaused && !connected
-        val restricted = !bankPaused && !hasAcc && Build.VERSION.SDK_INT >= 33
-        val ready = hasMic && hasNotif && connected
-        val paused = !settings.autoRecordZalo && ready
-        val bg = when {
-            bankPaused || paused -> R.color.brand_blue_soft
-            ready -> R.color.status_ready_bg
-            else -> R.color.status_warn_bg
+        val mode = PermissionHelper.pauseMode(ctx)
+        val status = homeStatus(
+            mode = mode,
+            hasMic = PermissionHelper.hasMicPermission(ctx),
+            hasNotifications = PermissionHelper.hasNotificationPermission(ctx),
+            autoRecord = settings.autoRecordZalo,
+            accessibilityEnabled = mode == PauseMode.INACTIVE && PermissionHelper.isAccessibilityEnabled(ctx)
+        )
+        if (status == displayedStatus) return
+        displayedStatus = status
+
+        val (background, foreground) = when (mode) {
+            PauseMode.ON -> R.color.status_ready_bg to R.color.status_ready_fg
+            PauseMode.OFF -> R.color.brand_blue_soft to R.color.brand_blue_dark
+            else -> R.color.status_warn_bg to R.color.status_warn_fg
         }
-        val fg = when {
-            bankPaused || paused -> R.color.brand_blue_dark
-            ready -> R.color.status_ready_fg
-            else -> R.color.status_warn_fg
-        }
-        binding.cardStatus.setCardBackgroundColor(ContextCompat.getColor(ctx, bg))
-        binding.tvStatusTitle.setTextColor(ContextCompat.getColor(ctx, fg))
-        if (bankPaused) {
-            binding.tvStatusTitle.text = "Đang tạm tắt — An toàn dùng Ngân hàng & VNeID"
-            binding.tvStatusDesc.isVisible = true
-            binding.tvStatusDesc.text =
-                "Trợ năng đã tắt hoàn toàn. Dùng xong Ngân hàng / VNeID hãy bấm nút bên dưới để bật lại."
-            binding.layoutMissingSteps.isVisible = true
-            binding.btnFixMic.isVisible = false
-            binding.btnAppDetails.isVisible = false
-            binding.btnFixBattery.isVisible = false
-            binding.btnBankPause.isVisible = false
-            binding.btnFixAccessibility.isVisible = true
-            binding.btnFixAccessibility.text = getString(R.string.btn_bank_resume)
-            return
-        }
-        binding.tvStatusTitle.text = when {
-            !hasAcc && CallLifecyclePolicy.needsAccessibility(Build.VERSION.SDK_INT, connected) ->
-                "CHƯA BẬT TRỢ NĂNG — Chưa thể tự ghi Zalo"
-            !hasMic -> "Cần quyền micro để ghi âm"
-            !hasNotif -> "Bật thông báo để dừng ghi nhanh"
-            !hasAcc -> "Bật Trợ năng để nhận diện cuộc gọi Zalo"
-            !connected -> "Đang chờ kết nối Trợ năng ZaloRec"
-            paused -> "Đã tắt tự ghi cuộc gọi Zalo"
-            else -> "Đã sẵn sàng tự ghi & tự dừng cuộc gọi Zalo"
-        }
-        binding.tvStatusDesc.isVisible = restricted
-        binding.tvStatusDesc.text = "Bấm dấu 3 chấm (⋮) góc trên phải → Cho phép cài đặt bị hạn chế"
-        binding.btnFixMic.isVisible = !hasMic || !hasNotif
-        binding.btnAppDetails.isVisible = restricted
-        binding.btnFixAccessibility.isVisible = !connected
-        binding.btnFixAccessibility.text = if (restricted) "Bước 2: Mở cài đặt Trợ năng"
-            else getString(R.string.btn_fix_accessibility)
-        binding.btnFixBattery.isVisible = ready && !PermissionHelper.isIgnoringBatteryOptimizations(ctx)
-        binding.btnBankPause.isVisible = connected && ready
-        binding.layoutMissingSteps.isVisible = !ready || binding.btnFixBattery.isVisible
+        binding.cardStatus.setCardBackgroundColor(ContextCompat.getColor(ctx, background))
+        binding.tvStatusTitle.setTextColor(ContextCompat.getColor(ctx, foreground))
+        binding.tvStatusTitle.setText(status.title)
+        binding.tvStatusDesc.setText(status.detail)
+        binding.btnToggle.setText(status.primary.label)
+        binding.btnToggle.isEnabled = status.primary != HomeAction.WAIT
+        binding.tvResumeHint.isVisible = mode == PauseMode.OFF
+        binding.btnFixPermission.isVisible = status.secondary != null
+        status.secondary?.let { binding.btnFixPermission.setText(it.label) }
+        binding.cardRecorder.isVisible = status.showRecorder
     }
 
     private fun renderRecorderState(ui: RecordingUiState) {
         val ctx = requireContext()
-        binding.tvRecBadge.isVisible = ui.isRecording
-        binding.tvActiveCaller.isVisible = ui.isRecording
-        binding.tvSourceHint.isVisible = ui.isRecording
-        binding.cardStatus.isVisible = !ui.isRecording
-        if (ui.isRecording) {
-            binding.tvRecBadge.text = if (ui.isAutomatic) {
-                "ĐANG TỰ ĐỘNG GHI CUỘC GỌI"
-            } else {
-                "ĐANG GHI ÂM THỦ CÔNG"
-            }
-            binding.tvRecBadge.setBackgroundColor(ContextCompat.getColor(ctx, R.color.status_rec_soft))
-            binding.tvRecBadge.setTextColor(ContextCompat.getColor(ctx, R.color.status_rec_red))
-
-            binding.tvActiveCaller.text = "${ui.callerName} • ${ui.callType.labelVi}"
-            binding.tvTimer.text = CallTitleParser.formatTimerHms(ui.elapsedSec)
-            binding.progressLevel.visibility = View.VISIBLE
-            binding.progressLevel.progress = ui.amplitudePercent
-
-            if (ui.osSilencedWarning) {
-                binding.tvSourceHint.text =
-                    "⚠ Android đang tắt tiếng micro do xung đột cuộc gọi. Hãy bật Trợ năng ZaloRec và loa ngoài."
-                binding.tvSourceHint.setTextColor(ContextCompat.getColor(ctx, R.color.status_rec_red))
-            } else if (ui.bluetoothWarning) {
-                binding.tvSourceHint.setTextColor(ContextCompat.getColor(ctx, R.color.status_warn_fg))
-                binding.tvSourceHint.text = "Tai nghe Bluetooth có thể làm tiếng bên kia nhỏ đi."
-            } else {
-                binding.tvSourceHint.setTextColor(ContextCompat.getColor(ctx, R.color.text_muted))
-                binding.tvSourceHint.text = if (ui.silentWarning) {
-                    "Hãy thử bật loa ngoài nếu tiếng bên kia quá nhỏ."
-                } else "Bấm Dừng và lưu khi ghi xong."
-            }
-
-            binding.btnMainRecord.text = getString(R.string.btn_stop_save)
-            binding.btnMainRecord.setBackgroundColor(ContextCompat.getColor(ctx, R.color.status_rec_red))
-            binding.btnMainRecord.icon = ContextCompat.getDrawable(ctx, R.drawable.ic_stop)
-        } else {
-            binding.tvTimer.text = "00:00:00"
-            binding.progressLevel.visibility = View.GONE
-            binding.btnMainRecord.text = getString(R.string.btn_start_record)
-            binding.btnMainRecord.setBackgroundColor(ContextCompat.getColor(ctx, R.color.brand_blue))
-            binding.btnMainRecord.icon = ContextCompat.getDrawable(ctx, R.drawable.ic_mic)
+        if (displayedRecording != ui.isRecording) {
+            displayedRecording = ui.isRecording
+            binding.tvRecBadge.isVisible = ui.isRecording
+            binding.tvActiveCaller.isVisible = ui.isRecording
+            binding.tvSourceHint.isVisible = ui.isRecording
+            binding.tvTimer.isVisible = ui.isRecording
+            binding.progressLevel.isVisible = ui.isRecording
+            val color = ContextCompat.getColor(ctx, if (ui.isRecording) R.color.status_rec_red_dark else R.color.brand_blue)
+            binding.btnMainRecord.setText(if (ui.isRecording) R.string.btn_stop_save else R.string.home_manual)
+            binding.btnMainRecord.setTextColor(color)
+            binding.btnMainRecord.iconTint = ColorStateList.valueOf(color)
+            binding.btnMainRecord.setIconResource(if (ui.isRecording) R.drawable.ic_stop else R.drawable.ic_mic)
         }
+        if (!ui.isRecording) return
+        binding.tvRecBadge.text = if (ui.isAutomatic) "ĐANG TỰ ĐỘNG GHI CUỘC GỌI" else "ĐANG GHI ÂM THỦ CÔNG"
+        binding.tvActiveCaller.text = "${ui.callerName} • ${ui.callType.labelVi}"
+        binding.tvTimer.text = CallTitleParser.formatTimerHms(ui.elapsedSec)
+        binding.progressLevel.progress = ui.amplitudePercent
+        val (hint, color) = when {
+            ui.osSilencedWarning -> "Android đang chặn tiếng micro." to R.color.status_rec_red_dark
+            ui.bluetoothWarning -> "Tai nghe Bluetooth có thể làm tiếng bên kia nhỏ đi." to R.color.status_warn_fg
+            ui.speakerHint -> "Muốn thu tiếng bên kia, hãy bật loa ngoài trong Zalo." to R.color.status_warn_fg
+            ui.silentWarning -> "Hãy thử bật loa ngoài nếu tiếng bên kia quá nhỏ." to R.color.text_muted
+            else -> "Bấm Dừng và lưu khi ghi xong." to R.color.text_muted
+        }
+        binding.tvSourceHint.text = hint
+        binding.tvSourceHint.setTextColor(ContextCompat.getColor(ctx, color))
     }
 
     private fun refreshRecentList() {
@@ -296,6 +219,8 @@ class HomeFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        displayedStatus = null
+        displayedRecording = null
         recentJob = null
         _binding = null
         super.onDestroyView()

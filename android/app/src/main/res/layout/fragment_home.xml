@@ -8,126 +8,79 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="10dp">
+        android:padding="12dp">
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/cardStatus"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            app:cardBackgroundColor="@color/status_ready_bg"
-            app:cardCornerRadius="18dp"
+            app:cardBackgroundColor="@color/brand_blue_soft"
+            app:cardCornerRadius="20dp"
             app:cardElevation="0dp"
-            app:strokeColor="@color/border_card"
-            app:strokeWidth="1dp">
+            app:strokeWidth="0dp">
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="10dp">
+                android:padding="16dp">
                 <TextView
                     android:id="@+id/tvStatusTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="@string/status_setup_needed_title"
-                    android:textColor="@color/status_ready_fg"
-                    android:textSize="17sp"
+                    android:accessibilityLiveRegion="polite"
+                    android:gravity="center"
+                    android:textSize="30sp"
                     android:textStyle="bold" />
                 <TextView
                     android:id="@+id/tvStatusDesc"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:visibility="gone"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="14sp" />
-                <LinearLayout
-                    android:id="@+id/layoutMissingSteps"
+                    android:gravity="center"
+                    android:textColor="@color/text_primary"
+                    android:textSize="20sp" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnToggle"
+                    style="@style/ZaloRec.BigButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:orientation="vertical"
-                    android:visibility="gone">
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnFixMic"
-                        style="@style/ZaloRec.BigButton"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:paddingStart="8dp"
-                        android:paddingEnd="8dp"
-                        android:paddingTop="4dp"
-                        android:paddingBottom="4dp"
-                        android:text="@string/btn_fix_mic"
-                        android:textSize="15sp"
-                        android:letterSpacing="0"
-                        android:minHeight="48dp"
-                        android:singleLine="false" />
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnAppDetails"
-                        style="@style/ZaloRec.OutlinedButton"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:paddingStart="8dp"
-                        android:paddingEnd="8dp"
-                        android:paddingTop="4dp"
-                        android:paddingBottom="4dp"
-                        android:text="Bước 1: Mở khóa quyền bị hạn chế"
-                        android:textSize="15sp"
-                        android:letterSpacing="0"
-                        android:minHeight="48dp"
-                        android:singleLine="false" />
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnFixAccessibility"
-                        style="@style/ZaloRec.BigButton"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:paddingStart="8dp"
-                        android:paddingEnd="8dp"
-                        android:paddingTop="4dp"
-                        android:paddingBottom="4dp"
-                        android:text="Bước 2: Mở cài đặt Trợ năng"
-                        android:textSize="15sp"
-                        android:letterSpacing="0"
-                        android:minHeight="48dp"
-                        android:singleLine="false" />
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnFixBattery"
-                        style="@style/ZaloRec.OutlinedButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:paddingStart="8dp"
-                        android:paddingEnd="8dp"
-                        android:paddingTop="4dp"
-                        android:paddingBottom="4dp"
-                        android:text="Kiểm tra pin"
-                        android:textSize="15sp"
-                        android:letterSpacing="0"
-                        android:minHeight="48dp"
-                        android:singleLine="false" />
-                </LinearLayout>
+                    android:layout_marginTop="12dp"
+                    android:minHeight="78dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:paddingTop="12dp"
+                    android:paddingBottom="12dp"
+                    android:singleLine="false"
+                    android:textAllCaps="false"
+                    android:textSize="22sp" />
+                <TextView
+                    android:id="@+id/tvResumeHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:gravity="center"
+                    android:text="@string/home_enable_hint"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="17sp"
+                    android:visibility="gone" />
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnBankPause"
+                    android:id="@+id/btnFixPermission"
                     style="@style/ZaloRec.OutlinedButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="8dp"
-                    android:paddingTop="4dp"
-                    android:paddingBottom="4dp"
-                    android:text="@string/btn_bank_pause"
-                    android:textSize="15sp"
-                    android:letterSpacing="0"
-                    android:minHeight="48dp"
+                    android:layout_marginTop="6dp"
                     android:singleLine="false"
                     android:visibility="gone" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
         <com.google.android.material.card.MaterialCardView
+            android:id="@+id/cardRecorder"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="12dp"
+            android:visibility="gone"
             app:cardBackgroundColor="@color/bg_card"
-            app:cardCornerRadius="22dp"
-            app:cardElevation="2dp"
+            app:cardCornerRadius="20dp"
+            app:cardElevation="0dp"
             app:strokeColor="@color/border_card"
             app:strokeWidth="1dp">
             <LinearLayout
@@ -140,8 +93,8 @@
                     android:id="@+id/tvRecBadge"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:background="@color/brand_blue_soft"
-                    android:textColor="@color/brand_blue_dark"
+                    android:background="@color/status_rec_soft"
+                    android:textColor="@color/status_rec_red_dark"
                     android:textSize="16sp"
                     android:textStyle="bold"
                     android:paddingStart="14dp"
@@ -193,50 +146,27 @@
                     android:textSize="16sp" />
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnMainRecord"
-                    style="@style/ZaloRec.BigButton"
+                    style="@style/ZaloRec.OutlinedButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:backgroundTint="@color/brand_blue"
-                    android:text="@string/btn_start_record"
-                    android:textColor="@android:color/white"
-                    android:textSize="20sp"
+                    android:text="@string/home_manual"
+                    android:textSize="18sp"
                     app:icon="@drawable/ic_mic"
                     app:iconGravity="textStart"
-                    app:iconSize="26dp"
-                    app:iconTint="@android:color/white"
-                    android:minHeight="64dp"
+                    app:iconSize="24dp"
+                    android:minHeight="56dp"
                     android:paddingStart="8dp"
                     android:paddingEnd="8dp"
-                    android:singleLine="false" />
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchHomeAuto"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:text="@string/switch_home_auto"
-                    android:textColor="@color/text_primary"
-                    android:textSize="16sp"
-                    android:minHeight="48dp"
-                    android:saveEnabled="false"
-                    android:singleLine="false" />
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchHomeSpeaker"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="0dp"
-                    android:text="@string/switch_home_speaker"
-                    android:textColor="@color/text_primary"
-                    android:textSize="16sp"
-                    android:minHeight="48dp"
-                    android:saveEnabled="false"
                     android:singleLine="false" />
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Hãy xin phép người cùng gọi trước khi ghi âm."
+                    android:layout_marginTop="6dp"
+                    android:gravity="center"
+                    android:text="@string/home_consent"
                     android:textColor="@color/text_muted"
-                    android:textSize="14sp" />
+                    android:textSize="16sp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
         <TextView
@@ -244,6 +174,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
+            android:visibility="gone"
             android:text="@string/tv_recent_header"
             android:textColor="@color/text_primary"
             android:textSize="18sp"

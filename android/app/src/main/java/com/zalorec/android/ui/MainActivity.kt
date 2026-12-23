@@ -2,8 +2,12 @@ package com.zalorec.android.ui
 
 import android.Manifest
 import android.content.Intent
+import android.database.ContentObserver
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
@@ -17,6 +21,7 @@ import com.zalorec.android.service.RecordingSessionController
 import com.zalorec.android.update.AppUpdater
 import com.zalorec.android.update.UpdateCheckResult
 import com.zalorec.android.util.PermissionHelper
+import com.zalorec.android.util.PauseSync
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -30,11 +35,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var libraryFragment: LibraryFragment
     private lateinit var settingsFragment: SettingsFragment
     private lateinit var activeFragment: Fragment
+    private val accessibilityChanges = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            PauseSync.changed(applicationContext)
+        }
+    }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         ensureStandbyIfReady()
+        PauseSync.changed(this)
         homeFragment.refreshAll()
         settingsFragment.refreshSummaries()
     }
@@ -98,7 +109,12 @@ class MainActivity : AppCompatActivity() {
 
         if (savedInstanceState == null) handleIntentTab(intent)
 
-        if (!settings.permissionsRequested && (!PermissionHelper.hasMicPermission(this) || !PermissionHelper.hasNotificationPermission(this))) {
+        PauseSync.updates.observe(this) {
+            homeFragment.refreshStatus()
+            settingsFragment.refreshSummaries()
+        }
+        if (!settings.bankSafePaused && !settings.permissionsRequested &&
+            (!PermissionHelper.hasMicPermission(this) || !PermissionHelper.hasNotificationPermission(this))) {
             requestCorePermissions()
         }
 
@@ -111,9 +127,25 @@ class MainActivity : AppCompatActivity() {
         handleIntentTab(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        runCatching {
+            contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
+                false, accessibilityChanges
+            )
+        }
+    }
+
+    override fun onStop() {
+        runCatching { contentResolver.unregisterContentObserver(accessibilityChanges) }
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         ensureStandbyIfReady()
+        PauseSync.changed(this)
         homeFragment.refreshAll()
         settingsFragment.refreshSummaries()
         if (activeFragment === libraryFragment) {
@@ -144,6 +176,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun ensureStandbyIfReady() {
+        if (settings.bankSafePaused) return
         if (!com.zalorec.android.util.CallLifecyclePolicy.shouldRunStandby(
                 hasMic = PermissionHelper.hasMicPermission(this),
                 autoRecord = settings.autoRecordZalo,

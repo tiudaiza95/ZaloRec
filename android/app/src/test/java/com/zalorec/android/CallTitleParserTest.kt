@@ -141,6 +141,21 @@ class CallTitleParserTest {
     }
 
     @Test
+    fun passiveSpeakerLabelsNeverCountAsTwoControlsOrAsACallerName() {
+        val aliases = listOf("Loa ngoài", "Bật loa ngoài", "Tắt loa ngoài", "Turn on speaker", "Turn off speaker")
+        assertFalse(CallTitleParser.analyzeZaloScreen("com.zing.zalo", "", aliases, true).isActiveCall)
+        for (label in aliases) {
+            val active = CallTitleParser.analyzeZaloScreen("com.zing.zalo", "",
+                listOf(label, "Kết thúc", "Cô Hoa"), true)
+            assertTrue(label, active.isActiveCall)
+            assertEquals("Cô Hoa", active.callerName)
+            assertEquals("", CallTitleParser.callerFromTitle(label, true))
+        }
+        listOf(null, "", "Không bật loa ngoài", "Loa ngoài của Lan", "Speaker off", "Bluetooth", "Tai nghe")
+            .forEach { assertFalse(CallTitleParser.isSpeakerButtonLabel(it)) }
+    }
+
+    @Test
     fun detectsSpeakerButtonLabelsAndRejectsEarpieceOrOffLabels() {
         assertTrue(CallTitleParser.isSpeakerButtonLabel("Loa ngoài"))
         assertTrue(CallTitleParser.isSpeakerButtonLabel("Loa"))

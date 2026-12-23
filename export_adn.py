@@ -372,7 +372,7 @@ def build_report() -> str:
     add('     Windows ZaloRec (Python) sang ứng dụng Android native (Kotlin), xuất thành file APK cài')
     add('     trực tiếp trên điện thoại Android (đặc biệt tối ưu giao diện cực kỳ đơn giản, chữ to,')
     add('     dễ hiểu, thao tác 1 chạm cho ba sử dụng hàng ngày).')
-    add('   - Đảm bảo thu rõ tiếng cuộc gọi thoại & video Zalo trên Android 8–16 không root, tự động')
+    add('   - Tối ưu thu âm qua micro khi Android cho phép, tự động')
     add('     bắt đầu khi kết nối cuộc gọi, tự dừng chuẩn xác khi cúp máy, có cơ chế tự cập nhật OTA')
     add('     qua GitHub Releases + kiểm tra SHA-256 (học hỏi trực tiếp từ dự án TienLenCute).')
     add('2. ĐỊNH HƯỚNG TƯƠNG LAI — MỞ RỘNG SANG iOS (iPhone / iPad):')
@@ -478,6 +478,8 @@ def build_report() -> str:
     for xml_rel in (
         'app/src/main/AndroidManifest.xml',
         'app/src/main/res/xml/accessibility_service_config.xml',
+        'app/src/main/res/xml/zalorec_widget_info.xml',
+        'app/src/main/res/values/widget_strings.xml',
         'app/src/main/res/xml/file_paths.xml',
         'app/src/main/res/values/strings.xml',
     ):
@@ -497,7 +499,7 @@ def build_report() -> str:
 
     # PHAN 5
     add(sep)
-    add('5. NHẬT KÝ TIẾN HÓA & PHÂN TÍCH LỖI THỰC TẾ TRÊN ANDROID (v1.0.0 -> v1.1.0 -> v1.2.0 -> v1.2.1 -> v1.3.0 -> v1.3.1 -> v1.3.2)')
+    add('5. NHẬT KÝ PHÁT TRIỂN VÀ PHÂN TÍCH LỖI TRÊN ANDROID')
     add(sep)
     add('* Phiên bản v1.0.0 (versionCode 10000):')
     add('  - Vấn đề gặp phải: Báo "Ứng dụng chưa được cài đặt" khi cài trên điện thoại thực tế.')
@@ -586,18 +588,28 @@ def build_report() -> str:
     add('    `Đàm thoại VoIP`, `Micro quay phim`) và ghi mã nguồn thu thực tế vào `DiagnosticLog`.')
     add('')
 
+    add('* Phiên bản v1.3.4 (versionCode 10304)')
+    add('  - Dùng chung trạng thái trên màn hình Ghi âm, ô nhanh và widget. Widget không cập nhật định kỳ.')
+    add('  - Tạm tắt lưu cả bản ghi ngắn, ngắt theo dõi âm thanh, gỡ huy hiệu và thông báo, dừng dịch vụ,')
+    add('    nhả WakeLock và gọi disableSelf(). Chỉ báo đã tắt khi kiểm tra thấy các thành phần đã dừng.')
+    add('  - Mở Cài đặt rồi quay về chưa bật Trợ năng vẫn giữ tạm tắt. Android yêu cầu người dùng tự bật lại.')
+    add('  - Bỏ ACCESS_NETWORK_STATE và flagReportViewIds. Giữ khai báo dịch vụ Trợ năng và quyền cài bản cập nhật.')
+    add('  - Chỉ đề nghị Android chuyển loa, không bấm nút trong Zalo. Khi bị chặn tiếng liên tục 2 giây')
+    add('    lúc màn hình sáng và vẫn có tín hiệu cuộc gọi tự động, thử thu lại một lần, ưu tiên VOICE_RECOGNITION.')
+    add('  - Tạm tắt không bảo đảm ngân hàng, VNeID hoặc MoMo chấp nhận thiết bị. Tuân thủ cảnh báo của nhà cung cấp.')
+    add('')
+
     # PHAN 6
     add(sep)
     add('6. LỘ TRÌNH KIẾN TRÚC ĐA NỀN TẢNG: HOÀN THIỆN ANDROID APK & HƯỚNG TỚI iOS')
     add(sep)
     add('6.1 GIAI ĐOẠN HIỆN TẠI — TỐI ƯU FILE APK ANDROID:')
-    add('  1) Kiểm thử thực địa `v1.2.0` trên máy thực tế:')
-    add('     - Xác nhận Play Protect warning (chạm "Chi tiết bổ sung -> Vẫn cài đặt") và cấp "Cho phép cài đặt bị hạn chế" 1 lần.')
+    add('  1) Kiểm thử thực địa bản phát hành mới trên máy thực tế khi được phép')
+    add('     - Tôn trọng mọi cảnh báo bảo mật. Kiểm tra tạm tắt khi đang ghi và khi chỉ trực, sau đó mở lại Cài đặt.')
     add('     - Kiểm tra 3 ca: Cuộc gọi thoại đi/đến, Cuộc gọi video, và Cuộc gọi nhỡ/từ chối (<5s tự hủy).')
     add('  2) Tùy chọn nâng cấp tiếp nếu cần cho các dòng máy Android khắt khe:')
-    add('     - Hỗ trợ dual-APK kiểu Cube ACR Helper nếu cần né Play Protect khi phân phối rộng.')
-    add('     - Bổ sung chế độ Root Audio HAL / Magisk module (BCR-style) cho các máy đã root như Mi 12 Pro / S9')
-    add('       để thu trực tiếp 2 kênh sạch tuyệt đối mà không cần bật loa ngoài.')
+    add('     - Cân nhắc bản không có trình cập nhật APK nếu không cần OTA. Bỏ quyền REQUEST_INSTALL_PACKAGES,')
+    add('       kênh tải và giao diện cài đặt trong bản đó. Việc này vẫn giữ khai báo dịch vụ Trợ năng.')
     add('     - Đồng bộ tùy chọn backup file `.m4a` + `.json` từ điện thoại ba về PC Windows ZaloRec hoặc Google Drive/LAN.')
     add('')
     add('6.2 ĐỊNH HƯỚNG TƯƠNG LAI — MỞ RỘNG SANG iOS (iPhone / iPad):')

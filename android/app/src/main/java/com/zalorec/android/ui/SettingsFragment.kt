@@ -19,6 +19,7 @@ import com.zalorec.android.service.CallRecordingService
 import com.zalorec.android.update.AppUpdater
 import com.zalorec.android.update.UpdateCheckResult
 import com.zalorec.android.util.PermissionHelper
+import com.zalorec.android.util.PauseSync
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -58,10 +59,13 @@ class SettingsFragment : Fragment() {
 
         binding.swAutoRecord.setOnCheckedChangeListener { _, checked ->
             if (suppressSwitch) return@setOnCheckedChangeListener
+            if (settings.bankSafePaused) {
+                syncSwitches()
+                return@setOnCheckedChangeListener
+            }
             settings.autoRecordZalo = checked
             val ctx = requireContext()
             if (checked) {
-                settings.bankSafePaused = false
                 if (PermissionHelper.hasMicPermission(ctx)) {
                     (activity as? MainActivity)?.ensureStandbyIfReady()
                 } else {
@@ -70,6 +74,7 @@ class SettingsFragment : Fragment() {
             } else {
                 CallRecordingService.stopStandby(ctx)
             }
+            PauseSync.changed(ctx)
         }
         binding.swAutoSpeaker.setOnCheckedChangeListener { _, checked ->
             if (suppressSwitch) return@setOnCheckedChangeListener
@@ -150,7 +155,10 @@ class SettingsFragment : Fragment() {
 
     private fun syncSwitches() {
         suppressSwitch = true
-        binding.swAutoRecord.isChecked = settings.autoRecordZalo
+        binding.swAutoRecord.isEnabled = !settings.bankSafePaused
+        binding.swAutoRecord.isChecked = !settings.bankSafePaused && settings.autoRecordZalo
+        binding.swAutoRecord.text = if (settings.bankSafePaused) "Đang tạm tắt. Bật lại ở màn hình Ghi âm."
+            else getString(com.zalorec.android.R.string.switch_home_auto)
         binding.swAutoSpeaker.isChecked = settings.autoSpeakerphone
         binding.swIgnoreShort.isChecked = settings.ignoreShortCalls
         suppressSwitch = false

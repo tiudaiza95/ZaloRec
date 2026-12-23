@@ -28,6 +28,7 @@ import java.lang.ref.WeakReference
 import com.zalorec.android.util.CallTitleParser
 import com.zalorec.android.util.OngoingDecision
 import com.zalorec.android.util.PermissionHelper
+import com.zalorec.android.util.PauseSync
 
 /**
  * Foreground Service (`microphone`) handling:
@@ -64,6 +65,11 @@ class CallRecordingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // A queued start (including a notification PendingIntent) can outlive Pause.
+        if (AppSettings(this).bankSafePaused) {
+            shutdownForBanking(this)
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_START_STANDBY -> handleStartStandby()
             ACTION_STOP_STANDBY -> handleStopStandby()
@@ -75,6 +81,7 @@ class CallRecordingService : Service() {
             }
             ACTION_STOP -> if (ownsRecording) handleStopRecording() else if (!standbyEnabled) stopSelf()
         }
+        PauseSync.changed(this)
         return START_NOT_STICKY
     }
 
@@ -93,13 +100,14 @@ class CallRecordingService : Service() {
             resetNotificationRateLimit()
             RecordingSessionController.releaseWakeLockSafely()
         }
+        PauseSync.changed(this)
         super.onDestroy()
     }
 
     private fun handleStartStandby() {
         if (ownsRecording) return
         val settings = AppSettings(this)
-        if (!CallLifecyclePolicy.shouldRunStandby(
+        if (PauseSync.awaitingDisconnect || !CallLifecyclePolicy.shouldRunStandby(
                 hasMic = PermissionHelper.hasMicPermission(this),
                 autoRecord = settings.autoRecordZalo,
                 accessibilityConnected = ZaloCallAccessibilityService.isServiceConnected,
@@ -137,6 +145,11 @@ class CallRecordingService : Service() {
     }
 
     private fun handleStartRecording(automatic: Boolean, caller: String, callType: CallType) {
+        val prefs = AppSettings(this)
+        if (!CallLifecyclePolicy.canStartRecording(automatic, prefs.autoRecordZalo, prefs.bankSafePaused)) {
+            handleStopStandby()
+            return
+        }
         if (RecordingSessionController.isRecordingNow()) {
             if (!ownsRecording) handleStopStandby()
             return
@@ -265,6 +278,10 @@ class CallRecordingService : Service() {
 
     private fun evaluateStandbyAudioState() {
         if (!standbyEnabled) return
+        if (AppSettings(this).bankSafePaused) {
+            shutdownForBanking(this)
+            return
+        }
         // Finish supervising an existing service recording during a handoff.
         // Accessibility alone may start a new one while connected.
         if (!PermissionHelper.hasMicPermission(this)) {
@@ -352,6 +369,33 @@ class CallRecordingService : Service() {
         private const val NOTIF_ID_START = 1003
         private const val CHANNEL_START = "zalorec_start"
         private var activeService: WeakReference<CallRecordingService>? = null
+
+        // Stop the existing instance directly. Sending another startService(STOP)
+        // can fail in the background or race a foreground-service start in flight.
+        fun shutdownForBanking(context: Context) {
+            activeService?.get()?.let { service ->
+                service.standbyEnabled = false
+                service.stopAudioCallbacks()
+                runCatching { ServiceCompat.stopForeground(service, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+                service.stopSelf()
+            }
+            runCatching { context.stopService(Intent(context, CallRecordingService::class.java)) }
+            RecordingSessionController.setStandbyActive(false)
+            resetNotificationRateLimit()
+            clearRecorderNotifications(context)
+        }
+
+        fun clearRecorderNotifications(context: Context) {
+            cancelNotification(context, NOTIF_ID_START)
+            cancelNotification(context, NOTIF_ID_RECORDING)
+            cancelNotification(context, NOTIF_ID_SAVED)
+        }
+
+        fun hasRecorderNotifications(context: Context): Boolean = runCatching {
+            context.getSystemService(NotificationManager::class.java).activeNotifications.any {
+                it.id == NOTIF_ID_START || it.id == NOTIF_ID_RECORDING || it.id == NOTIF_ID_SAVED
+            }
+        }.getOrDefault(true)
 
         // All service, receiver and accessibility callbacks run on the main looper.
         fun finishOwnedRecording(): Boolean {
@@ -465,7 +509,8 @@ class CallRecordingService : Service() {
             state: RecordingUiState,
             force: Boolean = false
         ) {
-            if (!state.isRecording || !PermissionHelper.hasNotificationPermission(context)) return
+            if (!state.isRecording || AppSettings(context).bankSafePaused ||
+                !PermissionHelper.hasNotificationPermission(context)) return
             if (!force && state.elapsedSec == lastNotifiedSec) return
             lastNotifiedSec = state.elapsedSec
             ensureNotificationChannels(context)
@@ -543,7 +588,7 @@ class CallRecordingService : Service() {
         }
 
         fun postRecordingSavedNotification(context: Context, item: RecordingItem) {
-            if (!PermissionHelper.hasNotificationPermission(context)) return
+            if (AppSettings(context).bankSafePaused || !PermissionHelper.hasNotificationPermission(context)) return
             ensureNotificationChannels(context)
             val openAppIntent = PendingIntent.getActivity(
                 context,
@@ -566,6 +611,7 @@ class CallRecordingService : Service() {
         }
 
         fun startStandby(context: Context) {
+            if (PauseSync.awaitingDisconnect) return
             val settings = AppSettings(context)
             if (!CallLifecyclePolicy.shouldRunStandby(
                     hasMic = PermissionHelper.hasMicPermission(context),
@@ -596,16 +642,13 @@ class CallRecordingService : Service() {
         }
 
         fun stopStandby(context: Context) {
-            val appCtx = context.applicationContext
             if (isServiceRunning &&
                 (RecordingSessionController.isStandbyActiveNow() || !RecordingSessionController.isRecordingNow())
             ) {
-                val intent = Intent(appCtx, CallRecordingService::class.java).apply {
-                    action = ACTION_STOP_STANDBY
-                }
-                runCatching { appCtx.startService(intent) }
+                activeService?.get()?.handleStopStandby()
             } else if (!RecordingSessionController.isRecordingNow()) {
                 RecordingSessionController.setStandbyActive(false)
+                runCatching { context.stopService(Intent(context, CallRecordingService::class.java)) }
             }
         }
 
@@ -615,7 +658,9 @@ class CallRecordingService : Service() {
             callerName: String,
             callType: CallType
         ) {
-            if (RecordingSessionController.isRecordingNow()) return
+            val settings = AppSettings(context)
+            if (RecordingSessionController.isRecordingNow() ||
+                !CallLifecyclePolicy.canStartRecording(automatic, settings.autoRecordZalo, settings.bankSafePaused)) return
             if (!PermissionHelper.hasMicPermission(context)) {
                 RecordingSessionController.postErrorNotice("Hãy cấp quyền micro để ghi âm.")
                 return

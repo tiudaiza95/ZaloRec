@@ -1,8 +1,8 @@
 {
-    "version":  "1.3.3",
-    "version_code":  10303,
-    "apk_url":  "https://github.com/tiudaiza95/ZaloRec/releases/download/android-v1.3.3/ZaloRec-Android-1.3.3.apk",
-    "apk_sha256":  "4346d363c56858e99c0ebc12f9a61f99b31c461e82866d83819a43d62eb348f4",
-    "notes":  "ZaloRec v1.3.3. Thêm nút 1 chạm Tạm tắt dùng Ngân hàng / VNeID (và ô Bật/Tắt nhanh trên thanh kéo xuống), cải thiện tự bật loa ngoài và thêm tùy chọn nguồn thu Micro thô cho Samsung Android 16.",
-    "force_update":  false
+  "version": "1.3.4",
+  "version_code": 10304,
+  "apk_url": "https://github.com/tiudaiza95/ZaloRec/releases/download/android-v1.3.4/ZaloRec-Android-1.3.4.apk",
+  "apk_sha256": "6c8d1ce75af5bc5f2426e997db70e93f6644ef83a3bb0f77e285472f79446b2d",
+  "notes": "ZaloRec v1.3.4. Tạm tắt từ màn hình chính, ô nhanh hoặc widget trước khi dùng Ngân hàng, VNeID, MoMo. Giữ cả bản ghi ngắn khi tạm tắt. Chỉ báo đã tắt sau khi kiểm tra. Cải thiện xử lý loa ngoài và micro bị tắt tiếng.",
+  "force_update": false
 }

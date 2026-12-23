@@ -1,5 +1,7 @@
 # Manifest entry points and restored fragments need their original names and constructors.
 -keep,allowoptimization class com.zalorec.android.ui.MainActivity { public <init>(); }
+-keep,allowoptimization class com.zalorec.android.ui.ResumeActivity { public <init>(); }
+-keep,allowoptimization class com.zalorec.android.service.ZaloRecWidget { public <init>(); }
 -keep,allowoptimization class com.zalorec.android.service.CallRecordingService { public <init>(); }
 -keep,allowoptimization class com.zalorec.android.service.ZaloCallAccessibilityService { public <init>(); }
 -keep,allowoptimization class com.zalorec.android.service.ZaloRecTileService { public <init>(); }
